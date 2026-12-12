@@ -6,6 +6,10 @@ else
   unset ZDOTDIR
 fi
 unset AGVIM_USER_ZDOTDIR AGVIM_HAD_ZDOTDIR
+# /etc/zshrc ran while ZDOTDIR pointed here and defaulted HISTFILE / SHELL_SESSION_DIR
+# into AgVim's repo; point them back to the user's real directory before their .zshrc runs.
+[ "$HISTFILE" = "$AGVIM_LIB/zsh/.zsh_history" ] && HISTFILE="$_agvim_zdotdir/.zsh_history"
+[ "$SHELL_SESSION_DIR" = "$AGVIM_LIB/zsh/.zsh_sessions" ] && SHELL_SESSION_DIR="$_agvim_zdotdir/.zsh_sessions"
 [ -r "$_agvim_zdotdir/.zshrc" ] && source "$_agvim_zdotdir/.zshrc"
 unset _agvim_zdotdir
 
