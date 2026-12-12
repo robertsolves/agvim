@@ -4,6 +4,7 @@
 # One tab per column gap. Read by lib/project, bin/agvim and nvim/lua/configs/terminals.lua.
 # "-" means it starts fresh, or has no flags.
 c	claude	claude --continue	https://claude.com/claude-code	--settings {lib}/claude-settings.json
+y	agy	agy --continue	https://antigravity.google	--settings {lib}/agy-settings.json
 x	codex	codex resume --last	https://github.com/openai/codex	-c tui.notifications=true -c tui.notification_method=bel
 p	copilot	copilot --continue	https://github.com/features/copilot/cli	-
 g	gemini	gemini --resume latest	https://github.com/google-gemini/gemini-cli	-

@@ -1,4 +1,5 @@
 -- NvimTree with custom keymaps
+local agvim_keys = require "configs.keys"
 local function nvim_tree_on_attach(bufnr)
   local api = require "nvim-tree.api"
   local function opts(desc)
@@ -163,15 +164,15 @@ return {
     opts = {},
   },
 
-  -- Ctrl-h/j/k/l move between Neovim splits and tmux panes alike.
+  -- Pane movement (Ctrl-h/j/k/l by default; configured in keys.conf).
   {
     "christoomey/vim-tmux-navigator",
     cmd = { "TmuxNavigateLeft", "TmuxNavigateDown", "TmuxNavigateUp", "TmuxNavigateRight" },
-    keys = {
-      { "<C-h>", "<cmd>TmuxNavigateLeft<cr>", desc = "Window left" },
-      { "<C-j>", "<cmd>TmuxNavigateDown<cr>", desc = "Window down" },
-      { "<C-k>", "<cmd>TmuxNavigateUp<cr>", desc = "Window up" },
-      { "<C-l>", "<cmd>TmuxNavigateRight<cr>", desc = "Window right" },
+    keys = agvim_keys.lazy {
+      { "pane_left", "<cmd>TmuxNavigateLeft<cr>", desc = "Window left", fallback = "Ctrl-h" },
+      { "pane_down", "<cmd>TmuxNavigateDown<cr>", desc = "Window down", fallback = "Ctrl-j" },
+      { "pane_up", "<cmd>TmuxNavigateUp<cr>", desc = "Window up", fallback = "Ctrl-k" },
+      { "pane_right", "<cmd>TmuxNavigateRight<cr>", desc = "Window right", fallback = "Ctrl-l" },
     },
   },
 
@@ -179,13 +180,13 @@ return {
     "folke/trouble.nvim",
     cmd = "Trouble",
     opts = {},
-    keys = {
-      { "<leader>qq", "<cmd>Trouble diagnostics toggle<cr>", desc = "Diagnostics (Trouble)" },
-      { "<leader>qb", "<cmd>Trouble diagnostics toggle filter.buf=0<cr>", desc = "Buffer Diagnostics (Trouble)" },
-      { "<leader>cs", "<cmd>Trouble symbols toggle focus=false<cr>", desc = "Symbols (Trouble)" },
-      { "<leader>cl", "<cmd>Trouble lsp toggle focus=false win.position=right<cr>", desc = "LSP refs/defs (Trouble)" },
-      { "<leader>ql", "<cmd>Trouble loclist toggle<cr>", desc = "Location List (Trouble)" },
-      { "<leader>qf", "<cmd>Trouble qflist toggle<cr>", desc = "Quickfix List (Trouble)" },
+    keys = agvim_keys.lazy {
+      { "trouble_all", "<cmd>Trouble diagnostics toggle<cr>", desc = "Diagnostics (Trouble)", fallback = "<Leader>qq" },
+      { "trouble_buffer", "<cmd>Trouble diagnostics toggle filter.buf=0<cr>", desc = "Buffer Diagnostics (Trouble)", fallback = "<Leader>qb" },
+      { "trouble_symbols", "<cmd>Trouble symbols toggle focus=false<cr>", desc = "Symbols (Trouble)", fallback = "<Leader>cs" },
+      { "trouble_lsp", "<cmd>Trouble lsp toggle focus=false win.position=right<cr>", desc = "LSP refs/defs (Trouble)", fallback = "<Leader>cl" },
+      { "trouble_loclist", "<cmd>Trouble loclist toggle<cr>", desc = "Location List (Trouble)", fallback = "<Leader>ql" },
+      { "trouble_quickfix", "<cmd>Trouble qflist toggle<cr>", desc = "Quickfix List (Trouble)", fallback = "<Leader>qf" },
     },
   },
 
@@ -211,10 +212,10 @@ return {
   {
     "sindrets/diffview.nvim",
     cmd = { "DiffviewOpen", "DiffviewClose", "DiffviewFileHistory" },
-    keys = {
-      -- Alt-g opens / closes it from anywhere, agent terminals included.
+    keys = agvim_keys.lazy {
+      -- Alt-g opens / closes it from anywhere, agent terminals included (keys.conf: nvim_git_diff).
       {
-        "<A-g>",
+        "nvim_git_diff",
         function()
           if require("diffview.lib").get_current_view() then
             vim.cmd "DiffviewClose"
@@ -233,11 +234,12 @@ return {
         end,
         mode = { "n", "t" },
         desc = "Git: show / hide all changes",
+        fallback = "Alt-g",
       },
-      { "<leader>gv", "<cmd>DiffviewOpen<cr>", desc = "Git: view all changes" },
-      { "<leader>gV", "<cmd>DiffviewClose<cr>", desc = "Git: close changes view" },
-      { "<leader>gf", "<cmd>DiffviewFileHistory %<cr>", desc = "Git: this file's history" },
-      { "<leader>gF", "<cmd>DiffviewFileHistory<cr>", desc = "Git: project history" },
+      { "git_diff_open", "<cmd>DiffviewOpen<cr>", desc = "Git: view all changes", fallback = "<Leader>gv" },
+      { "git_diff_close", "<cmd>DiffviewClose<cr>", desc = "Git: close changes view", fallback = "<Leader>gV" },
+      { "git_file_history", "<cmd>DiffviewFileHistory %<cr>", desc = "Git: this file's history", fallback = "<Leader>gf" },
+      { "git_project_history", "<cmd>DiffviewFileHistory<cr>", desc = "Git: project history", fallback = "<Leader>gF" },
     },
     opts = {
       hooks = {

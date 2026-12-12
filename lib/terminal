@@ -71,6 +71,7 @@ branded() {
 font="JetBrainsMono Nerd Font"
 case "${app:t}" in
   kitty.app)
+    "$repo/lib/keys" ensure >/dev/null 2>&1
     configs=()
     [ -f ~/.config/kitty/kitty.conf ] && configs+=(--config ~/.config/kitty/kitty.conf)
     configs+=(--config "$repo/macos/kitty.conf")

@@ -4,13 +4,19 @@
       { "hooks": [{ "type": "command", "command": "~/.local/bin/agvim _attention session" }] }
     ],
     "Notification": [
-      { "hooks": [{ "type": "command", "command": "~/.local/bin/agvim _attention set waiting" }] }
+      {
+        "matcher": "permission_prompt|elicitation_dialog",
+        "hooks": [{ "type": "command", "command": "~/.local/bin/agvim _attention set waiting" }]
+      }
     ],
     "Stop": [
       { "hooks": [{ "type": "command", "command": "~/.local/bin/agvim _attention set done" }] }
     ],
     "UserPromptSubmit": [
       { "hooks": [{ "type": "command", "command": "~/.local/bin/agvim _attention clear" }] }
+    ],
+    "PostToolUse": [
+      { "hooks": [{ "type": "command", "command": "~/.local/bin/agvim _attention working" }] }
     ]
   }
 }

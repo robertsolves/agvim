@@ -1,3 +1,5 @@
+local keys = require "configs.keys"
+
 return {
   {
     -- Images inside the terminal (kitty graphics, also through tmux). Opening a
@@ -37,13 +39,14 @@ return {
       end
       require("snacks").setup(opts)
     end,
-    keys = {
+    keys = keys.lazy {
       {
-        "<leader>pi",
+        "preview_image",
         function()
           require("configs.svg_preview").preview()
         end,
         desc = "Preview this SVG / image under cursor",
+        fallback = "<Leader>pi",
       },
     },
   },
@@ -53,9 +56,9 @@ return {
     -- and JS, Markdown. SVG and Markdown update as you type; HTML on save.
     "brianhuster/live-preview.nvim",
     cmd = "LivePreview",
-    keys = {
-      { "<leader>pv", "<cmd>LivePreview start<cr>", desc = "Preview in browser" },
-      { "<leader>pc", "<cmd>LivePreview close<cr>", desc = "Close browser preview" },
+    keys = keys.lazy {
+      { "preview_browser", "<cmd>LivePreview start<cr>", desc = "Preview in browser", fallback = "<Leader>pv" },
+      { "preview_close", "<cmd>LivePreview close<cr>", desc = "Close browser preview", fallback = "<Leader>pc" },
     },
   },
 

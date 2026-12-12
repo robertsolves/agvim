@@ -1,6 +1,8 @@
 require "nvchad.mappings"
 
+local keys = require "configs.keys"
 local map = vim.keymap.set
+local kmap = keys.map
 local opts = { noremap = true, silent = true }
 
 local function with_desc(desc)
@@ -8,22 +10,22 @@ local function with_desc(desc)
 end
 
 -- Restore vim-tmux-navigator over NvChad's default <C-h/j/k/l> window mappings.
-map("n", "<C-h>", "<cmd>TmuxNavigateLeft<cr>", with_desc "Window left")
-map("n", "<C-j>", "<cmd>TmuxNavigateDown<cr>", with_desc "Window down")
-map("n", "<C-k>", "<cmd>TmuxNavigateUp<cr>", with_desc "Window up")
-map("n", "<C-l>", "<cmd>TmuxNavigateRight<cr>", with_desc "Window right")
+kmap("n", "pane_left", "<cmd>TmuxNavigateLeft<cr>", with_desc "Window left", "Ctrl-h")
+kmap("n", "pane_down", "<cmd>TmuxNavigateDown<cr>", with_desc "Window down", "Ctrl-j")
+kmap("n", "pane_up", "<cmd>TmuxNavigateUp<cr>", with_desc "Window up", "Ctrl-k")
+kmap("n", "pane_right", "<cmd>TmuxNavigateRight<cr>", with_desc "Window right", "Ctrl-l")
 
 --------------------------------------------------------------------------------
 -- General Mappings
 --------------------------------------------------------------------------------
 
 -- Space c-, not under Space /: that toggles a comment, and would wait for more keys.
-map("n", "<Leader>c-", function()
+kmap("n", "comment_separator", function()
   require("configs.add_comment_separator").add_comment_separator()
-end, with_desc "Insert comment separator")
+end, with_desc "Insert comment separator", "<Leader>c-")
 
--- Exit terminal mode using 'C-w'.
-map("t", "<C-w>", "<C-\\><C-N>", opts)
+-- Exit terminal mode.
+kmap("t", "exit_terminal", "<C-\\><C-N>", opts, "Ctrl-w")
 
 -- Tab twice quickly: the next window (what Ctrl-w w does). One Tab waits a moment
 -- for the second, then does what it did before: the next buffer.
@@ -62,8 +64,8 @@ map("n", "<Tab>", function()
   end
 end, with_desc "Next buffer, or Tab twice quickly for the next window")
 
--- Exit insert mode using 'jk'.
-map("i", "jk", "<Esc>", opts)
+-- Exit insert mode (jk by default; configure in keys.conf).
+kmap("i", "exit_insert", "<Esc>", opts, "jk")
 
 -- F13-F16: Normal, Insert, Visual and Command mode, from any mode. Leaving: <Esc>,
 -- but a mapped <Esc> runs a half-typed command (:help c_<Esc>), so <C-c> there,
@@ -87,62 +89,62 @@ map("i", "<F19>", "<Esc>:w<CR>a", opts)
 -- Show the full message for the current line.
 -- Problems are under Space q: Space x closes the buffer (NvChad), and keys under it
 -- would make it wait.
-map("n", "<Leader>qt", function()
+kmap("n", "diag_line", function()
   vim.diagnostic.open_float { scope = "line" }
-end, with_desc "Line diagnostics")
+end, with_desc "Line diagnostics", "<Leader>qt")
 
 -- Toggle inline error text.
-map("n", "<Leader>qv", function()
+kmap("n", "diag_toggle", function()
   local on = not vim.diagnostic.config().virtual_text
   vim.diagnostic.config { virtual_text = on }
-end, with_desc "Toggle inline diagnostics")
+end, with_desc "Toggle inline diagnostics", "<Leader>qv")
 
 -- The error's message where it jumped to (opts.float goes in Neovim 0.14).
 local function error_float(_, bufnr)
   vim.diagnostic.open_float { bufnr = bufnr, scope = "cursor" }
 end
-map("n", "]e", function()
+kmap("n", "diag_next_error", function()
   vim.diagnostic.jump { count = 1, severity = vim.diagnostic.severity.ERROR, on_jump = error_float }
-end, with_desc "Next error")
-map("n", "[e", function()
+end, with_desc "Next error", "]e")
+kmap("n", "diag_prev_error", function()
   vim.diagnostic.jump { count = -1, severity = vim.diagnostic.severity.ERROR, on_jump = error_float }
-end, with_desc "Previous error")
+end, with_desc "Previous error", "[e")
 
 --------------------------------------------------------------------------------
 -- LSP Mappings (Neovim also maps K hover, grn rename, gra actions, grr refs)
 --------------------------------------------------------------------------------
 
 -- Refactor a symbol.
-map({ "n", "v" }, "<Leader>rs", vim.lsp.buf.rename, with_desc "Refactor a symbol")
+kmap({ "n", "v" }, "lsp_rename", vim.lsp.buf.rename, with_desc "Refactor a symbol", "<Leader>rs")
 
 -- Search and replace across the project with regex.
-map({ "n", "v" }, "<Leader>rr", "<cmd>GrugFar<CR>", with_desc "Replace text using regex")
+kmap({ "n", "v" }, "search_replace", "<cmd>GrugFar<CR>", with_desc "Replace text using regex", "<Leader>rr")
 
 -- Code actions (quick fixes, imports, wrap widget, etc.).
-map({ "n", "v" }, "<Leader>ca", vim.lsp.buf.code_action, with_desc "Code action")
+kmap({ "n", "v" }, "lsp_code_action", vim.lsp.buf.code_action, with_desc "Code action", "<Leader>ca")
 
 -- Show hover information.
-map("n", "<Leader>I", vim.lsp.buf.hover, with_desc "Show hover information")
+kmap("n", "lsp_hover", vim.lsp.buf.hover, with_desc "Show hover information", "<Leader>I")
 
 -- Go to the definition of a symbol.
-map("n", "<Leader>gd", vim.lsp.buf.definition, with_desc "Go to the definition")
+kmap("n", "lsp_definition", vim.lsp.buf.definition, with_desc "Go to the definition", "<Leader>gd")
 
 -- Find references to a symbol.
-map("n", "<Leader>gr", "<cmd>Telescope lsp_references<CR>", with_desc "Find references")
+kmap("n", "lsp_references", "<cmd>Telescope lsp_references<CR>", with_desc "Find references", "<Leader>gr")
 
 -- Go to implementations.
-map("n", "<Leader>gi", "<cmd>Telescope lsp_implementations<CR>", with_desc "Find implementations")
+kmap("n", "lsp_implementations", "<cmd>Telescope lsp_implementations<CR>", with_desc "Find implementations", "<Leader>gi")
 
 -- Search symbols in the workspace.
-map("n", "<Leader>fs", "<cmd>Telescope lsp_dynamic_workspace_symbols<CR>", with_desc "Find workspace symbols")
+kmap("n", "lsp_symbols", "<cmd>Telescope lsp_dynamic_workspace_symbols<CR>", with_desc "Find workspace symbols", "<Leader>fs")
 
 -- Toggle inlay hints (types, parameter names).
-map("n", "<Leader>ih", function()
+kmap("n", "lsp_inlay_hints", function()
   vim.lsp.inlay_hint.enable(not vim.lsp.inlay_hint.is_enabled())
-end, with_desc "Toggle inlay hints")
+end, with_desc "Toggle inlay hints", "<Leader>ih")
 
 --------------------------------------------------------------------------------
--- NVIM DAP Mappings (F5/F9/F10/F11 are in plugins/debug.lua)
+-- NVIM DAP Mappings (all DAP keys are configured in keys.conf and plugins/debug.lua)
 --------------------------------------------------------------------------------
 
 local function dap(fn)
@@ -151,49 +153,49 @@ local function dap(fn)
   end
 end
 
-map("n", "<Leader>dl", dap "step_into", with_desc "Step into")
-map("n", "<Leader>dj", dap "step_over", with_desc "Step over")
-map("n", "<Leader>dk", dap "step_out", with_desc "Step out")
-map("n", "<Leader>dc", dap "continue", with_desc "Continue")
-map("n", "<Leader>db", dap "toggle_breakpoint", with_desc "Toggle breakpoint")
-map("n", "<Leader>dd", function()
+kmap("n", "dap_step_into", dap "step_into", with_desc "Step into", "<Leader>dl")
+kmap("n", "dap_step_over", dap "step_over", with_desc "Step over", "<Leader>dj")
+kmap("n", "dap_step_out", dap "step_out", with_desc "Step out", "<Leader>dk")
+kmap("n", "dap_continue", dap "continue", with_desc "Continue", "<Leader>dc")
+kmap("n", "dap_breakpoint", dap "toggle_breakpoint", with_desc "Toggle breakpoint", "<Leader>db")
+kmap("n", "dap_breakpoint_cond", function()
   local cond = vim.fn.input "Breakpoint condition: "
   if cond ~= "" then
     require("dap").set_breakpoint(cond)
   end
-end, with_desc "Set conditional breakpoint")
-map("n", "<Leader>de", dap "terminate", with_desc "Terminate debugger")
-map("n", "<Leader>dr", dap "run_last", with_desc "Run last session")
-map("n", "<Leader>du", function()
+end, with_desc "Set conditional breakpoint", "<Leader>dd")
+kmap("n", "dap_terminate", dap "terminate", with_desc "Terminate debugger", "<Leader>de")
+kmap("n", "dap_run_last", dap "run_last", with_desc "Run last session", "<Leader>dr")
+kmap("n", "dap_ui", function()
   require "dap"
   require("dapui").toggle()
-end, with_desc "Toggle debugger UI")
-map({ "n", "v" }, "<Leader>dh", function()
+end, with_desc "Toggle debugger UI", "<Leader>du")
+kmap({ "n", "v" }, "dap_eval", function()
   require "dap"
   require("dapui").eval()
-end, with_desc "Evaluate expression")
+end, with_desc "Evaluate expression", "<Leader>dh")
 
 --------------------------------------------------------------------------------
 -- Git Mappings
 --------------------------------------------------------------------------------
 
-map("n", "<Leader>gh", "<cmd>Gitsigns preview_hunk<CR>", with_desc "Preview hunk")
-map("n", "<Leader>gb", "<cmd>Gitsigns blame_line<CR>", with_desc "Blame line")
-map("n", "]h", "<cmd>Gitsigns next_hunk<CR>", with_desc "Next hunk")
-map("n", "[h", "<cmd>Gitsigns prev_hunk<CR>", with_desc "Previous hunk")
-map("n", "<Leader>gs", "<cmd>Gitsigns stage_hunk<CR>", with_desc "Stage hunk")
-map("n", "<Leader>gu", "<cmd>Gitsigns reset_hunk<CR>", with_desc "Undo hunk (discard change)")
-map("n", "<Leader>gw", "<cmd>Gitsigns toggle_word_diff<CR>", with_desc "Toggle word-level diff")
+kmap("n", "git_preview_hunk", "<cmd>Gitsigns preview_hunk<CR>", with_desc "Preview hunk", "<Leader>gh")
+kmap("n", "git_blame_line", "<cmd>Gitsigns blame_line<CR>", with_desc "Blame line", "<Leader>gb")
+kmap("n", "git_next_hunk", "<cmd>Gitsigns next_hunk<CR>", with_desc "Next hunk", "]h")
+kmap("n", "git_prev_hunk", "<cmd>Gitsigns prev_hunk<CR>", with_desc "Previous hunk", "[h")
+kmap("n", "git_stage_hunk", "<cmd>Gitsigns stage_hunk<CR>", with_desc "Stage hunk", "<Leader>gs")
+kmap("n", "git_reset_hunk", "<cmd>Gitsigns reset_hunk<CR>", with_desc "Undo hunk (discard change)", "<Leader>gu")
+kmap("n", "git_word_diff", "<cmd>Gitsigns toggle_word_diff<CR>", with_desc "Toggle word-level diff", "<Leader>gw")
 
 -- lazygit in a floating terminal. TCELL_NEGOTIATE=disable avoids tcell/v3's
 -- capability probes stalling or mis-rendering inside nested tmux + libvterm.
-map("n", "<Leader>gg", function()
+kmap("n", "git_lazygit", function()
   require("nvchad.term").toggle { pos = "float", id = "lazygit", cmd = "TCELL_NEGOTIATE=disable lazygit" }
-end, with_desc "lazygit")
+end, with_desc "lazygit", "<Leader>gg")
 
 --------------------------------------------------------------------------------
 -- Shell and agent tabs (configs/terminals.lua): full-screen tmux tabs along the
--- bottom. Alt-t, Alt-. / Alt-, are tmux keys (tmux.conf).
+-- bottom. Workspace keys live in keys.conf.
 --------------------------------------------------------------------------------
 
 local terminals = require "configs.terminals"
@@ -205,15 +207,15 @@ local function term(fn, ...)
 end
 
 -- New shell tab, rename the current tab.
-map("n", "<Leader>tn", term "new", with_desc "Terminal: new shell tab")
-map("n", "<Leader>tr", term "rename", with_desc "Terminal: rename tab")
+kmap("n", "term_new", term "new", with_desc "Terminal: new shell tab", "<Leader>tn")
+kmap("n", "term_rename", term "rename", with_desc "Terminal: rename tab", "<Leader>tr")
 
 -- Send to the agent tab you used last (any agent): the selection, the change or
 -- line under the cursor, or the errors here. It lands in the prompt, unsent.
-map({ "n", "x" }, "<Leader>a>", term "send_selection", with_desc "Agent: send selection / change / line")
-map("n", "<Leader>ae", term "send_diagnostics", with_desc "Agent: send errors here")
-map("n", "<Leader>tR", term "resume_session", with_desc "Agent: /resume-session")
-map("n", "<Leader>tS", term "skills", with_desc "Agent: add skills and commands")
+kmap({ "n", "x" }, "agent_send", term "send_selection", with_desc "Agent: send selection / change / line", "<Leader>a>")
+kmap("n", "agent_send_errors", term "send_diagnostics", with_desc "Agent: send errors here", "<Leader>ae")
+kmap("n", "agent_resume", term "resume_session", with_desc "Agent: /resume-session", "<Leader>tR")
+kmap("n", "agent_skills", term "skills", with_desc "Agent: add skills and commands", "<Leader>tS")
 
 -- Agents: <leader>t + key opens a new one as a tab.
 for _, agent in ipairs(terminals.agents) do

@@ -50,7 +50,7 @@ typeset -A launch
 # Agents that can go back to one conversation by its id, as they say in their help
 # (claude --help, freebuff --help): a tab saved with its id comes back as that one.
 # Another tab of the same agent can't then continue "the last one" in the folder too.
-typeset -A by_id=(claude --resume freebuff --continue)
+typeset -A by_id=(claude --resume agy --conversation freebuff --continue)
 # What a tab runs after an agent or a command of yours ends: a shell, so its output
 # stays and you can go on there. No longer an agent's tab (agvim send, the dots).
 # Neovim and lazygit tabs close instead; a project brings them back.
@@ -157,7 +157,7 @@ program_on() {
 session_of() {
   [ -n "$by_id[$1]" ] || return 0
   case "$1" in
-    claude) [ "$3" = - ] || print -r -- "$3" ;;
+    claude | agy) [ "$3" = - ] || print -r -- "$3" ;;
     freebuff)
       local p
       for p in $(ps -o pid= -t "${2#/dev/}" 2>/dev/null); do
@@ -381,7 +381,8 @@ tabs_catch_up() {
     "$lib/colours" next work "$win"
   done
   "$lib/attention" sync
-  "$lib/attention" watch --restart </dev/null >/dev/null 2>&1 &!
+  bar run-shell -b "${(q)lib}/attention watch --restart >/dev/null 2>&1; true" 2>/dev/null ||
+    "$lib/attention" watch --restart </dev/null >/dev/null 2>&1 &!
 }
 
 # Loads changes to the setup without stopping anything: both tmux configs, Neovim's
@@ -389,9 +390,12 @@ tabs_catch_up() {
 # and agents aren't touched.
 refresh() {
   local conf="${lib:h}/tmux/projects.conf" # not ${0:A...}: in a function $0 is its name
+  "$lib/keys" build >/dev/null 2>&1
   nvim --headless "+lua require('base46').load_all_highlights()" +qa >/dev/null 2>&1
   tmux source-file ~/.tmux.conf 2>/dev/null
   bar source-file "$conf" 2>/dev/null
+  # Reload AgVim's own kitty window so Cmd key changes from keys.conf apply straight away.
+  pkill -USR1 -f '/.config/agvim/AgVim\.app/' 2>/dev/null || true
   tabs_catch_up
   local state="${XDG_STATE_HOME:-$HOME/.local/state}/nvim"
   mkdir -p "$state"

@@ -68,18 +68,61 @@ tmux select-window -t '=A:=nvim'; sleep .3
 TMUX_PANE=$(tmux display -p -t '=A:=claude' '#{pane_id}') agvim _attention set done; sleep .3
 echo "tab dot: $(tmux show -wqv -t '=A:=claude' @attention) bar state: $(b show -wqv -t '=projects:=A' @agent-state)"
 tmux select-window -t '=A:=claude'; agvim _attention sync; sleep .3
-echo "after looking: tab=$(tmux show -wqv -t '=A:=claude' @attention). bar state stays: $(b show -wqv -t '=projects:=A' @agent-state)."
+echo "after looking: tab=$(tmux show -wqv -t '=A:=claude' @attention) state=$(tmux show -wqv -t '=A:=claude' @agent-state) bar=$(b show -wqv -t '=projects:=A' @agent-state)."
+# PostToolUse (working) flips waiting back to working.
+tmux select-window -t '=A:=nvim'; sleep .2
+TMUX_PANE=$(tmux display -p -t '=A:=claude' '#{pane_id}') agvim _attention set waiting; sleep .2
+w1="$(tmux show -wqv -t '=A:=claude' @agent-state)"
+TMUX_PANE=$(tmux display -p -t '=A:=claude' '#{pane_id}') agvim _attention working; sleep .2
+w2="$(tmux show -wqv -t '=A:=claude' @agent-state)"
+echo "waiting->working: $w1->$w2"
+TMUX_PANE=$(tmux display -p -t '=A:=claude' '#{pane_id}') agvim _attention set done; sleep .2
+tmux select-window -t '=A:=claude'; agvim _attention sync; sleep .2
 echo "mode=$(tmux display -p -t '=A:' '#{pane_in_mode}') bar mode=$(b display -p -t '=projects:' '#{pane_in_mode}')"
 
 echo "--- notifications"
 : > ~/notified
 o send-keys -t o -H 1b 5b 4f; sleep .5 # focus out: AgVim isn't in front, so it notifies
 echo "bar in front: $(b list-clients -F '#{client_flags}' | grep -c focused)"
+# A single-shot redraw on an idle unhooked agent must NOT false-trigger a notification.
+print -l '#!/bin/zsh' "exec -a qwen zsh -c 'sleep 1; print once; exec -a qwen sleep 1000'" > ~/stubs/qwen; chmod +x ~/stubs/qwen
+tmux new-window -d -t '=A:' -n idle-qwen 'qwen; true'
 tmux new-window -d -t '=A:' -n kilo 'kilo; true'
-tmux new-window -d -t '=A:' -n hooked 'kilo; true'; tmux set -w -t '=A:=hooked' @hooked 1
+tmux new-window -d -t '=A:' -n hooked 'kilo; true'; tmux set -w -t '=A:=hooked' @hooked full
 upto 40 "grep -q 'in A · kilo' ~/notified"; sleep 2
-echo "agent without hooks: $(grep -c 'waiting for you in A · kilo' ~/notified) with hooks: $(grep -c 'in A · hooked' ~/notified)"
-tmux kill-window -t '=A:=kilo'; tmux kill-window -t '=A:=hooked'
+echo "agent without hooks: $(grep -c 'finished in A · kilo' ~/notified) with hooks: $(grep -c 'in A · hooked' ~/notified) idle false: $(grep -c 'idle-qwen' ~/notified)"
+tmux kill-window -t '=A:=kilo'; tmux kill-window -t '=A:=hooked'; tmux kill-window -t '=A:=idle-qwen'
+
+echo "--- agy title, hooks and notification jump"
+: > ~/notified
+tmux new-window -d -t '=A:' -n 'shell 9' 'sleep 1000'
+agy_pane="$(tmux display -p -t '=A:=shell 9' '#{pane_id}')"
+agy_win="$(tmux display -p -t '=A:=shell 9' '#{window_id}')"
+# Initial idle must not notify or mark done.
+out_title="$(printf '{"conversation_id":"agy-uuid-1","conversation_title":"Fix auth bug","agent_state":"idle"}' | TMUX_PANE="$agy_pane" agvim _attention agy-title)"
+echo "agy title out: $out_title, label: $(tmux display -p -t "$agy_win" '#{E:@tab-label}'), idle state: $(tmux show -wqv -t "$agy_win" @agent-state)., sid: $(tmux show -pqv -t "$agy_pane" @agent-session)"
+# Working -> waiting (tool_confirmation_pending) -> working -> idle (done)
+printf '{"conversation_id":"agy-uuid-1","conversation_title":"Fix auth bug","agent_state":"thinking"}' | TMUX_PANE="$agy_pane" agvim _attention agy-title >/dev/null
+s_work="$(tmux show -wqv -t "$agy_win" @agent-state)"
+printf '{"conversation_id":"agy-uuid-1","conversation_title":"Fix auth bug","agent_state":"tool_use","tool_confirmation_pending":true}' | TMUX_PANE="$agy_pane" agvim _attention agy-title >/dev/null
+s_wait="$(tmux show -wqv -t "$agy_win" @agent-state)"
+printf '{"conversation_id":"agy-uuid-1","conversation_title":"Fix auth bug","agent_state":"working"}' | TMUX_PANE="$agy_pane" agvim _attention agy-title >/dev/null
+printf '{"conversation_id":"agy-uuid-1","conversation_title":"Fix auth bug","agent_state":"idle"}' | TMUX_PANE="$agy_pane" agvim _attention agy-title >/dev/null
+s_done="$(tmux show -wqv -t "$agy_win" @agent-state)"
+echo "agy states: $s_work->$s_wait->$s_done, needs: $(grep -c 'needs you in A · Fix auth bug' ~/notified), done: $(grep -c 'finished in A · Fix auth bug' ~/notified)"
+# Clicking the notification jumps straight to project, worktree and tab, clearing done.
+b select-window -t '=projects:=agvim'; tmux select-window -t '=A:=nvim'; sleep .2
+agvim _attention jump A "$agy_win"; sleep .3
+echo "jumped: bar=$(b display -p -t '=projects:' '#W') win=$(tmux display -p -t '=A:' '#{window_id}') eq=$([ "$(tmux display -p -t '=A:' '#{window_id}')" = "$agy_win" ] && echo 1 || echo 0) cleared=$(tmux show -wqv -t "$agy_win" @agent-state)."
+# Agent tab whose pane_current_command is zsh still shows its pane_title.
+tmux select-pane -t '=A:=claude' -T '✳ My Claude Topic'
+echo "zsh agent pane_title: $(tmux display -p -t '=A:=claude' '#{E:@tab-label}')"
+tmux kill-window -t "$agy_win"
+# Watcher survives agvim refresh.
+agvim refresh >/dev/null 2>&1; sleep .5
+wpid="$(b show -gqv @watch)"
+echo "watch alive after refresh: $([ -n "$wpid" ] && kill -0 "$wpid" 2>/dev/null && echo 1 || echo 0)"
+o send-keys -t o -H 1b 5b 49; sleep .3 # focus back in
 
 echo "--- running"
 tmux new-window -d -t '=A:' -n pager 'cat'; sleep .5

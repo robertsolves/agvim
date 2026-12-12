@@ -1,11 +1,16 @@
 #!/bin/zsh
-# notify <message>: a Mac notification titled AgVim. From AgVim.app inside agvim
-# Finder.app when it's there (macos/finder/Notify.swift), so it shows AgVim's icon;
-# osascript's would show Script Editor's. Clicking it brings AgVim to the front.
+# notify <message> [session] [window]: a Mac notification titled AgVim. From AgVim.app
+# inside agvim Finder.app when it's there (macos/finder/Notify.swift), so it shows
+# AgVim's icon; osascript's would show Script Editor's. Clicking it brings AgVim to
+# the front and jumps straight to that project, worktree and tab.
 # Returns at once and prints nothing. Used by lib/attention and lib/auto-update.
 helper=~/Applications/"agvim Finder.app"/Contents/Helpers/AgVim.app/Contents/MacOS/agvim-notify
 if [ -x "$helper" ]; then
-  "$helper" AgVim "$1" >/dev/null 2>&1 </dev/null &!
+  if [ -n "$2" ] && [ -n "$3" ]; then
+    "$helper" AgVim "$1" "$2" "$3" >/dev/null 2>&1 </dev/null &!
+  else
+    "$helper" AgVim "$1" >/dev/null 2>&1 </dev/null &!
+  fi
 elif command -v osascript >/dev/null; then
   osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' \
     AgVim "$1" >/dev/null 2>&1 </dev/null &!

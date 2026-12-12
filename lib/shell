@@ -1,0 +1,19 @@
+#!/bin/zsh
+# shell: starts the user's login shell inside AgVim's tmux with thin wrappers for
+# claude, agy and codex so running them by hand in a shell tab still gets AgVim's
+# hooks, dots and automatic tab titles. Never touches ~/.zshrc or any agent's
+# global settings. Used by tmux/tmux.conf's default-command as `agvim _shell`.
+here="${0:A:h}"
+export AGVIM_LIB="$here"
+sh="${SHELL:-/bin/zsh}"
+if [[ "${sh:t}" == zsh ]]; then
+  if [ -n "${ZDOTDIR+x}" ]; then
+    export AGVIM_USER_ZDOTDIR="$ZDOTDIR"
+    export AGVIM_HAD_ZDOTDIR=1
+  else
+    export AGVIM_USER_ZDOTDIR="$HOME"
+    unset AGVIM_HAD_ZDOTDIR
+  fi
+  export ZDOTDIR="$here/zsh"
+fi
+exec -l "$sh"

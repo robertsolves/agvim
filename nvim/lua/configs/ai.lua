@@ -44,7 +44,13 @@ function M.is_minuet()
   return M.use ~= "off" and M.use ~= "copilot" and M.provider ~= nil
 end
 
-local keys = { accept = "<M-l>", next = "<M-n>", prev = "<M-p>", dismiss = "<M-e>" }
+local k = require "configs.keys"
+local keys = {
+  accept = k.first("ai_accept", "Alt-l") or false,
+  next = k.first("ai_next", "Alt-n") or false,
+  prev = k.first("ai_prev", "Alt-p") or false,
+  dismiss = k.first("ai_dismiss", "Alt-e") or false,
+}
 
 function M.copilot_opts()
   return {

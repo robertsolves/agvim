@@ -1,0 +1,586 @@
+#!/bin/zsh
+# keys: reads keys.conf (and optional ~/.config/agvim/keys.conf overrides) and builds
+# the keybinding files for tmux, the projects bar, and kitty. Neovim reads keys.conf
+# directly via nvim/lua/configs/keys.lua.
+#
+#   keys                 show all effective keybindings
+#   keys edit [--repo]   edit ~/.config/agvim/keys.conf (or the repo's keys.conf) and refresh
+#   keys path            show where defaults and overrides live
+#   keys build           rebuild ~/.config/agvim/keys/{tmux,projects,kitty}.conf
+#   keys ensure          rebuild only if missing or older than keys.conf (quiet, for tmux)
+#   keys reset           remove ~/.config/agvim/keys.conf overrides and refresh
+
+zmodload -F zsh/stat b:zstat 2>/dev/null
+lib="${0:A:h}"
+repo="${lib:h}"
+defaults="$repo/keys.conf"
+user_conf="${AGVIM_KEYS_FILE:-$HOME/.config/agvim/keys.conf}"
+out_dir="${AGVIM_KEYS_OUT:-$HOME/.config/agvim/keys}"
+
+# Load keys.conf + optional user overrides into associative arrays.
+typeset -A K_VAL K_SEC K_OVER
+typeset -a K_ORDER=()
+load_file() {
+  local file="$1" is_over="$2" sec="" line k v
+  [ -f "$file" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [ -n "$line" ] && [[ "$line" != \#* ]] || continue
+    if [[ "$line" == \[*\] ]]; then
+      sec="${line#\[}"
+      sec="${sec%\]}"
+      continue
+    fi
+    [[ "$line" == *=* ]] || continue
+    k="${line%%=*}"
+    v="${line#*=}"
+    k="${k%"${k##*[![:space:]]}"}"
+    v="${v#"${v%%[![:space:]]*}"}"
+    v="${v%"${v##*[![:space:]]}"}"
+    [ -n "$k" ] || continue
+    if [ -z "$is_over" ]; then
+      if [ -z "${K_VAL[$k]+x}" ]; then
+        K_ORDER+=("$k")
+        K_SEC[$k]="$sec"
+      fi
+    else
+      K_OVER[$k]=1
+      if [ -z "${K_VAL[$k]+x}" ]; then
+        K_ORDER+=("$k")
+        K_SEC[$k]="${sec:-workspace}"
+      fi
+    fi
+    K_VAL[$k]="$v"
+  done <"$file"
+}
+
+load_all() {
+  K_VAL=(); K_SEC=(); K_OVER=(); K_ORDER=()
+  load_file "$defaults" ""
+  load_file "$user_conf" 1
+}
+
+# Shifted punctuation map for tmux / wire bytes.
+typeset -A SHIFT_MAP=(
+  '[' '{'  ']' '}'  ',' '<'  '.' '>'  '/' '?'  ';' ':'  "'" '"'
+  '\' '|'  '-' '_'  '=' '+'  '`' '~'
+  '1' '!'  '2' '@'  '3' '#'  '4' '$'  '5' '%'  '6' '^'  '7' '&'  '8' '*'  '9' '('  '0' ')'
+)
+
+# Parse a human key token like "Cmd-Shift-[" or "Prefix-Ctrl-l" or "Alt-,":
+# sets P_CMD, P_ALT, P_CTRL, P_SHIFT, P_PREFIX, P_BASE, P_TMUX, P_KITTY, P_WIRE.
+parse_key() {
+  local tok="$1" rest="$1" low
+  P_CMD=0; P_ALT=0; P_CTRL=0; P_SHIFT=0; P_PREFIX=0
+  P_BASE=""; P_TMUX=""; P_KITTY=""; P_WIRE=""
+  while [[ "$rest" == *-* ]] && [ "${#rest}" -gt 1 ]; do
+    low="${(L)rest%%-*}"
+    case "$low" in
+      cmd) P_CMD=1; rest="${rest#*-}" ;;
+      alt | opt | option | meta) P_ALT=1; rest="${rest#*-}" ;;
+      ctrl | control) P_CTRL=1; rest="${rest#*-}" ;;
+      shift) P_SHIFT=1; rest="${rest#*-}" ;;
+      prefix) P_PREFIX=1; rest="${rest#*-}" ;;
+      *) break ;;
+    esac
+  done
+  P_BASE="$rest"
+
+  # Canonical base name for special keys.
+  local base="$P_BASE" kbase="${(L)P_BASE}"
+  case "$kbase" in
+    left) base=Left; kbase=left ;;
+    right) base=Right; kbase=right ;;
+    up) base=Up; kbase=up ;;
+    down) base=Down; kbase=down ;;
+    space) base=Space; kbase=space ;;
+    tab) base=Tab; kbase=tab ;;
+    enter | return) base=Enter; kbase=enter ;;
+    bspace | backspace) base=BSpace; kbase=backspace ;;
+    esc | escape) base=Escape; kbase=escape ;;
+    home) base=Home; kbase=home ;;
+    end) base=End; kbase=end ;;
+    pageup | pgup) base=PageUp; kbase=page_up ;;
+    pagedown | pgdn) base=PageDown; kbase=page_down ;;
+    f<1-12>) base="${(U)kbase}" ;;
+  esac
+
+  # Kitty key spec (only used when P_CMD=1).
+  if [ "$P_CMD" = 1 ]; then
+    local -a kmods=()
+    kmods+=(cmd)
+    [ "$P_CTRL" = 1 ] && kmods+=(ctrl)
+    [ "$P_ALT" = 1 ] && kmods+=(alt)
+    if [ "$P_SHIFT" = 1 ]; then
+      kmods+=(shift)
+    elif [[ "$P_BASE" == [A-Z] ]]; then
+      kmods+=(shift)
+    fi
+    P_KITTY="${(j:+:)kmods}+${kbase}"
+    return 0
+  fi
+
+  # Fold Shift into single characters for tmux and wire bytes.
+  local tbase="$base" tshift="$P_SHIFT"
+  if [ "$tshift" = 1 ] && [ "${#tbase}" = 1 ]; then
+    if [[ "$tbase" == [a-z] ]]; then
+      tbase="${(U)tbase}"
+      tshift=0
+    elif [[ "$tbase" == [A-Z] ]]; then
+      tshift=0
+    elif [ -n "${SHIFT_MAP[$tbase]+x}" ]; then
+      tbase="$SHIFT_MAP[$tbase]"
+      tshift=0
+    fi
+  fi
+
+  # Tmux key name.
+  local tm=""
+  [ "$P_CTRL" = 1 ] && tm+="C-"
+  [ "$P_ALT" = 1 ] && tm+="M-"
+  [ "$tshift" = 1 ] && tm+="S-"
+  P_TMUX="${tm}${tbase}"
+
+  # Wire bytes (for kitty send_text all ...).
+  local mod=$((1 + tshift + P_ALT * 2 + P_CTRL * 4))
+  case "$tbase" in
+    Up)    [ "$mod" = 1 ] && P_WIRE='\x1b[A' || P_WIRE="\\x1b[1;${mod}A" ;;
+    Down)  [ "$mod" = 1 ] && P_WIRE='\x1b[B' || P_WIRE="\\x1b[1;${mod}B" ;;
+    Right) [ "$mod" = 1 ] && P_WIRE='\x1b[C' || P_WIRE="\\x1b[1;${mod}C" ;;
+    Left)  [ "$mod" = 1 ] && P_WIRE='\x1b[D' || P_WIRE="\\x1b[1;${mod}D" ;;
+    Home)  [ "$mod" = 1 ] && P_WIRE='\x1b[H' || P_WIRE="\\x1b[1;${mod}H" ;;
+    End)   [ "$mod" = 1 ] && P_WIRE='\x1b[F' || P_WIRE="\\x1b[1;${mod}F" ;;
+    Space)
+      if [ "$P_CTRL" = 1 ] && [ "$P_ALT" = 0 ] && [ "$tshift" = 0 ]; then
+        P_WIRE='\x00'
+      elif [ "$mod" = 1 ]; then
+        P_WIRE=' '
+      fi
+      ;;
+    Tab)   [ "$mod" = 1 ] && P_WIRE='\t' ;;
+    Enter) [ "$mod" = 1 ] && P_WIRE='\r' ;;
+    F1)  [ "$mod" = 1 ] && P_WIRE='\x1bOP' || P_WIRE="\\x1b[1;${mod}P" ;;
+    F2)  [ "$mod" = 1 ] && P_WIRE='\x1bOQ' || P_WIRE="\\x1b[1;${mod}Q" ;;
+    F3)  [ "$mod" = 1 ] && P_WIRE='\x1bOR' || P_WIRE="\\x1b[1;${mod}R" ;;
+    F4)  [ "$mod" = 1 ] && P_WIRE='\x1bOS' || P_WIRE="\\x1b[1;${mod}S" ;;
+    F5)  [ "$mod" = 1 ] && P_WIRE='\x1b[15~' || P_WIRE="\\x1b[15;${mod}~" ;;
+    F6)  [ "$mod" = 1 ] && P_WIRE='\x1b[17~' || P_WIRE="\\x1b[17;${mod}~" ;;
+    F7)  [ "$mod" = 1 ] && P_WIRE='\x1b[18~' || P_WIRE="\\x1b[18;${mod}~" ;;
+    F8)  [ "$mod" = 1 ] && P_WIRE='\x1b[19~' || P_WIRE="\\x1b[19;${mod}~" ;;
+    F9)  [ "$mod" = 1 ] && P_WIRE='\x1b[20~' || P_WIRE="\\x1b[20;${mod}~" ;;
+    F10) [ "$mod" = 1 ] && P_WIRE='\x1b[21~' || P_WIRE="\\x1b[21;${mod}~" ;;
+    F11) [ "$mod" = 1 ] && P_WIRE='\x1b[23~' || P_WIRE="\\x1b[23;${mod}~" ;;
+    F12) [ "$mod" = 1 ] && P_WIRE='\x1b[24~' || P_WIRE="\\x1b[24;${mod}~" ;;
+    ?)
+      if [ "$P_CTRL" = 1 ] && [[ "$tbase" == [a-zA-Z] ]]; then
+        local ord
+        ord=$(( #tbase ))
+        [ "$ord" -ge 97 ] && ord=$((ord - 96)) || ord=$((ord - 64))
+        local hex
+        printf -v hex '\\x%02x' "$ord"
+        [ "$P_ALT" = 1 ] && P_WIRE="\\x1b${hex}" || P_WIRE="$hex"
+      elif [ "$P_CTRL" = 0 ]; then
+        if [ "$P_ALT" = 1 ]; then
+          # Never send raw \x1b[ (CSI) or \x1b] (OSC): terminals parse them as escape prefixes.
+          [[ "$tbase" == [\[\]] ]] || P_WIRE="\\x1b${tbase}"
+        else
+          P_WIRE="$tbase"
+        fi
+      fi
+      ;;
+  esac
+}
+
+# Safely quote a tmux key argument for `bind` / `unbind`.
+tmux_qkey() {
+  local k="$1"
+  if [[ "$k" == *"'"* ]]; then
+    print -r -- "\"${k//\"/\\\"}\""
+  elif [[ "$k" == *[\{\}\;\#\~\\]* ]]; then
+    print -r -- "'$k'"
+  else
+    print -r -- "$k"
+  fi
+}
+
+# Pool of unused standard xterm modifier F-keys that pass cleanly through nested tmux,
+# used automatically whenever a Cmd-* binding has no direct non-prefix tmux trigger.
+typeset -a SLOT_TMUX=() SLOT_WIRE=()
+init_slots() {
+  SLOT_TMUX=(); SLOT_WIRE=()
+  local m prefix_m fn code
+  for m prefix_m in 8 C-M-S- 7 C-M- 6 C-S-; do
+    for fn code in 1 P 2 Q 3 R 4 S 5 15 6 17 7 18 8 19 9 20 10 21 11 23 12 24; do
+      SLOT_TMUX+=("${prefix_m}F${fn}")
+      if [[ "$code" == [PQRS] ]]; then
+        SLOT_WIRE+=("\\x1b[1;${m}${code}")
+      else
+        SLOT_WIRE+=("\\x1b[${code};${m}~")
+      fi
+    done
+  done
+  SLOT_IDX=1
+}
+alloc_slot() {
+  A_TMUX="$SLOT_TMUX[$SLOT_IDX]"
+  A_WIRE="$SLOT_WIRE[$SLOT_IDX]"
+  SLOT_IDX=$((SLOT_IDX + 1))
+}
+
+build() {
+  load_all
+  mkdir -p "$out_dir"
+  init_slots
+
+  local -a tmux_lines=() proj_lines=() kitty_lines=()
+  local -a cur_tmux_keys=() cur_proj_keys=()
+
+  add_tmux() { # table, flags, tmux_key, command
+    local tbl="$1" flg="$2" k="$3" cmd="$4" qk
+    qk="$(tmux_qkey "$k")"
+    if [ "$tbl" = root ]; then
+      tmux_lines+=("bind ${flg:+$flg }-n $qk $cmd")
+    elif [ "$tbl" = prefix ]; then
+      tmux_lines+=("bind ${flg:+$flg }$qk $cmd")
+    else
+      tmux_lines+=("bind ${flg:+$flg }-T $tbl $qk $cmd")
+    fi
+    cur_tmux_keys+=("$tbl	$k")
+  }
+
+  add_proj() { # table, flags, tmux_key, command
+    local tbl="$1" flg="$2" k="$3" cmd="$4" qk
+    qk="$(tmux_qkey "$k")"
+    if [ "$tbl" = root ]; then
+      proj_lines+=("bind ${flg:+$flg }-n $qk $cmd")
+    else
+      proj_lines+=("bind ${flg:+$flg }-T $tbl $qk $cmd")
+    fi
+    cur_proj_keys+=("$tbl	$k")
+  }
+
+  add_kitty() { # kitty_key, wire
+    kitty_lines+=("map --when-focus-on 'title:^AgVim\\b' $1 send_text all $2")
+  }
+
+  # Prefix key.
+  local pref_spec="${K_VAL[prefix]:-Ctrl-Space}"
+  parse_key "$pref_spec"
+  local pref_tmux="${P_TMUX:-C-Space}" pref_wire="${P_WIRE:-\x00}"
+  tmux_lines+=("# Generated from keys.conf (and ~/.config/agvim/keys.conf). Edit keys.conf, then run \`agvim refresh\`.")
+  proj_lines+=("# Generated from keys.conf (and ~/.config/agvim/keys.conf). Edit keys.conf, then run \`agvim refresh\`.")
+  kitty_lines+=("# Generated from keys.conf (and ~/.config/agvim/keys.conf). Edit keys.conf, then run \`agvim refresh\`.")
+
+  # Unbind any keys from the previous build so removed/changed bindings don't linger on refresh.
+  local pt pk qk
+  if [ -f "$out_dir/.prev-tmux" ]; then
+    while IFS=$'\t' read -r pt pk; do
+      [ -n "$pk" ] || continue
+      qk="$(tmux_qkey "$pk")"
+      if [ "$pt" = root ]; then
+        tmux_lines+=("unbind -q -n $qk")
+      elif [ "$pt" = prefix ]; then
+        tmux_lines+=("unbind -q $qk")
+      else
+        tmux_lines+=("unbind -q -T $pt $qk")
+      fi
+    done <"$out_dir/.prev-tmux"
+  fi
+  if [ -f "$out_dir/.prev-projects" ]; then
+    while IFS=$'\t' read -r pt pk; do
+      [ -n "$pk" ] || continue
+      qk="$(tmux_qkey "$pk")"
+      if [ "$pt" = root ]; then
+        proj_lines+=("unbind -q -n $qk")
+      else
+        proj_lines+=("unbind -q -T $pt $qk")
+      fi
+    done <"$out_dir/.prev-projects"
+  fi
+
+  tmux_lines+=("unbind -q C-b")
+  tmux_lines+=("set -g prefix $(tmux_qkey "$pref_tmux")")
+  add_tmux prefix "" "$pref_tmux" "send-prefix"
+
+  # Helper: bind an action across tmux/projects and kitty from its space-separated key list.
+  # target: tmux | projects
+  # repeat: "" | -r (applies to Prefix-... bindings)
+  bind_action() { # action, target, repeat, cmd
+    local act="$1" target="$2" rep="$3" cmd="$4"
+    local raw="${K_VAL[$act]}"
+    [ -n "$raw" ] && [ "$raw" != "-" ] || return 0
+    local -a tokens=(${=raw}) cmds=()
+    local best_wire="" pref_fallback="" tok
+    for tok in "${tokens[@]}"; do
+      [ -n "$tok" ] && [ "$tok" != "-" ] || continue
+      parse_key "$tok"
+      if [ "$P_CMD" = 1 ]; then
+        cmds+=("$P_KITTY")
+        continue
+      fi
+      if [ "$P_PREFIX" = 1 ]; then
+        if [ "$target" = tmux ]; then
+          add_tmux prefix "$rep" "$P_TMUX" "$cmd"
+        fi
+        # Non-repeatable single-key prefix binding can be triggered directly by kitty.
+        if [ -z "$rep" ] && [ -n "$P_WIRE" ] && [ -z "$pref_fallback" ]; then
+          pref_fallback="${pref_wire}${P_WIRE}"
+        fi
+      else
+        if [ "$target" = projects ]; then
+          add_proj root "" "$P_TMUX" "$cmd"
+        else
+          add_tmux root "" "$P_TMUX" "$cmd"
+        fi
+        # Prefer uppercase Alt-T over Alt-t if both exist (keeps kitty default \x1bT), else first non-prefix wire.
+        if [ -n "$P_WIRE" ]; then
+          if [ -z "$best_wire" ] || [ "$tok" = "Alt-T" ]; then
+            best_wire="$P_WIRE"
+          fi
+        fi
+      fi
+    done
+    # Emit kitty mappings for any Cmd-* keys on this action.
+    if [ "${#cmds}" -gt 0 ]; then
+      local use_wire="${best_wire:-$pref_fallback}"
+      if [ -z "$use_wire" ]; then
+        alloc_slot
+        if [ "$target" = projects ]; then
+          add_proj root "" "$A_TMUX" "$cmd"
+        else
+          add_tmux root "" "$A_TMUX" "$cmd"
+        fi
+        use_wire="$A_WIRE"
+      fi
+      local ck
+      for ck in "${cmds[@]}"; do
+        add_kitty "$ck" "$use_wire"
+      done
+    fi
+  }
+
+  # Standard workspace actions.
+  bind_action split_vertical   tmux "" 'split-window -h -c "#{pane_current_path}"'
+  bind_action split_horizontal tmux "" 'split-window -v -c "#{pane_current_path}"'
+  bind_action reload_tmux      tmux "" 'source-file ~/.tmux.conf \; display "tmux.conf reloaded"'
+  bind_action project_picker   tmux "" 'display-popup -E -w 80% -h 70% "~/.local/bin/agvim _p"'
+  bind_action agents_running   tmux "" 'display-popup -E -w 90% -h 60% "~/.local/bin/agvim _running"'
+  bind_action worktree_new     tmux "" 'run-shell -b "~/.local/bin/agvim _worktree popup work '\''#{client_name}'\'' 80x50 new -P #{q:session_name} >/dev/null 2>&1; true"'
+  bind_action worktree_merge   tmux "" 'run-shell -b "~/.local/bin/agvim _worktree popup work '\''#{client_name}'\'' 90x85 merge -P #{q:session_name} >/dev/null 2>&1; true"'
+  bind_action git_diff         tmux "" 'display-popup -E -w 95% -h 90% -d "#{pane_current_path}" "~/.local/bin/agvim _gd"'
+  bind_action tab_new          tmux "" 'new-shell'
+  bind_action tab_move_left    tmux "" 'swap-window -d -t :-1'
+  bind_action tab_move_right   tmux "" 'swap-window -d -t :+1'
+  bind_action resize_left      tmux -r 'resize-pane -L 5'
+  bind_action resize_down      tmux -r 'resize-pane -D 5'
+  bind_action resize_up        tmux -r 'resize-pane -U 5'
+  bind_action resize_right     tmux -r 'resize-pane -R 5'
+  bind_action clear_screen     tmux "" 'send-keys C-l'
+
+  # Row & item cycling across all three rows.
+  bind_action row_next         tmux "" 'run -b "~/.local/bin/agvim _jump area '\''#{client_name}'\'' >/dev/null 2>&1; true"'
+  bind_action row_up           tmux -r 'run -b "~/.local/bin/agvim _jump area up '\''#{client_name}'\'' >/dev/null 2>&1; true"'
+  bind_action row_down         tmux -r 'run -b "~/.local/bin/agvim _jump area down '\''#{client_name}'\'' >/dev/null 2>&1; true"'
+  bind_action item_prev        tmux -r 'run -b "~/.local/bin/agvim _jump step area -1 '\''#{client_name}'\'' >/dev/null 2>&1; true"'
+  bind_action item_next        tmux -r 'run -b "~/.local/bin/agvim _jump step area 1 '\''#{client_name}'\'' >/dev/null 2>&1; true"'
+
+  # Direct project cycling (outer projects bar).
+  bind_action project_prev     projects "" 'previous-window'
+  bind_action project_next     projects "" 'next-window'
+
+  # Worktree / project jump prefix keys.
+  bind_action jump_worktree    tmux "" 'set -g @jump-level worktree \; switch-client -T jump'
+  bind_action jump_project     tmux "" 'set -g @jump-level project \; switch-client -T jump'
+
+  # Jump table (after jump_worktree / jump_project): 1..9 and Left/Right.
+  local d
+  for d in 1 2 3 4 5 6 7 8 9; do
+    add_tmux jump -r "$d" "set -g @jump $d \\; run -b \"~/.local/bin/agvim _jump first #{@jump-level} $d '#{client_name}' >/dev/null 2>&1; true\" \\; switch-client -T jump2"
+  done
+  add_tmux jump -r Left  'run -b "~/.local/bin/agvim _jump step #{@jump-level} -1 '\''#{client_name}'\'' >/dev/null 2>&1; true"'
+  add_tmux jump -r Right 'run -b "~/.local/bin/agvim _jump step #{@jump-level} 1 '\''#{client_name}'\'' >/dev/null 2>&1; true"'
+
+  # Digit jumps (1..9, and 0..9 in jump2 for two-digit numbers).
+  local jd="${K_VAL[jump_digits]}" has_jd_cmd=0 has_jd_alt=0 has_jd_pref=0 tok
+  if [ -n "$jd" ] && [ "$jd" != "-" ]; then
+    for tok in ${=jd}; do
+      case "${(L)tok}" in
+        cmd) has_jd_cmd=1 ;;
+        alt | opt | option | meta) has_jd_alt=1 ;;
+        prefix) has_jd_pref=1 ;;
+      esac
+    done
+  fi
+  if [ "$has_jd_pref" = 1 ]; then
+    for d in 1 2 3 4 5 6 7 8 9; do
+      add_tmux prefix -r "$d" "set -gF @jump-level \"#{?@area,#{@area},tab}\" \\; set -g @jump $d \\; run -b \"~/.local/bin/agvim _jump first #{@jump-level} $d '#{client_name}' >/dev/null 2>&1; true\" \\; switch-client -T jump2"
+    done
+    for d in 0 1 2 3 4 5 6 7 8 9; do
+      add_tmux jump2 -r "$d" "set -gF @jump \"#{@jump}$d\" \\; run -b \"~/.local/bin/agvim _jump go #{@jump-level} #{@jump} '#{client_name}' >/dev/null 2>&1; true\" \\; switch-client -T root"
+    done
+  fi
+  if [ "$has_jd_alt" = 1 ]; then
+    for d in 1 2 3 4 5 6 7 8 9; do
+      add_tmux root -r "M-$d" "set -gF @jump-level \"#{?@area,#{@area},tab}\" \\; set -g @jump $d \\; run -b \"~/.local/bin/agvim _jump first #{@jump-level} $d '#{client_name}' >/dev/null 2>&1; true\" \\; switch-client -T jump2"
+    done
+    for d in 0 1 2 3 4 5 6 7 8 9; do
+      add_tmux jump2 -r "M-$d" "set -gF @jump \"#{@jump}$d\" \\; run -b \"~/.local/bin/agvim _jump go #{@jump-level} #{@jump} '#{client_name}' >/dev/null 2>&1; true\" \\; switch-client -T root"
+    done
+  fi
+  if [ "$has_jd_cmd" = 1 ]; then
+    if [ "$has_jd_alt" = 1 ]; then
+      for d in 1 2 3 4 5 6 7 8 9; do
+        add_kitty "cmd+$d" "\\x1b$d"
+      done
+    elif [ "$has_jd_pref" = 1 ]; then
+      for d in 1 2 3 4 5 6 7 8 9; do
+        add_kitty "cmd+$d" "${pref_wire}$d"
+      done
+    else
+      for d in 1 2 3 4 5 6 7 8 9; do
+        alloc_slot
+        add_tmux root -r "$A_TMUX" "set -gF @jump-level \"#{?@area,#{@area},tab}\" \\; set -g @jump $d \\; run -b \"~/.local/bin/agvim _jump first #{@jump-level} $d '#{client_name}' >/dev/null 2>&1; true\" \\; switch-client -T jump2"
+        add_tmux jump2 -r "$A_TMUX" "set -gF @jump \"#{@jump}$d\" \\; run -b \"~/.local/bin/agvim _jump go #{@jump-level} #{@jump} '#{client_name}' >/dev/null 2>&1; true\" \\; switch-client -T root"
+        add_kitty "cmd+$d" "$A_WIRE"
+      done
+    fi
+  fi
+
+  # Neovim git diff from any tab (Alt-g by default).
+  local ngd="${K_VAL[nvim_git_diff]}"
+  if [ -n "$ngd" ] && [ "$ngd" != "-" ]; then
+    local -a ngd_cmds=()
+    local ngd_wire=""
+    for tok in ${=ngd}; do
+      parse_key "$tok"
+      if [ "$P_CMD" = 1 ]; then
+        ngd_cmds+=("$P_KITTY")
+      elif [ "$P_PREFIX" = 1 ]; then
+        add_tmux prefix "" "$P_TMUX" "if -F \"#{==:#{pane_current_command},nvim}\" \"send-keys $P_TMUX\" \"select-window -t :nvim ; send-keys -t :nvim $P_TMUX\""
+      else
+        add_tmux root "" "$P_TMUX" "if -F \"#{==:#{pane_current_command},nvim}\" \"send-keys $P_TMUX\" \"select-window -t :nvim ; send-keys -t :nvim $P_TMUX\""
+        [ -z "$ngd_wire" ] && [ -n "$P_WIRE" ] && ngd_wire="$P_WIRE"
+      fi
+    done
+    if [ "${#ngd_cmds}" -gt 0 ]; then
+      if [ -z "$ngd_wire" ]; then
+        alloc_slot
+        add_tmux root "" "$A_TMUX" "select-window -t :nvim ; send-keys -t :nvim M-g"
+        ngd_wire="$A_WIRE"
+      fi
+      local ck
+      for ck in "${ngd_cmds[@]}"; do add_kitty "$ck" "$ngd_wire"; done
+    fi
+  fi
+
+  # Vim-tmux-navigator pane movement (shared with Neovim).
+  local is_vim='ps -o state= -o comm= -t '\''#{pane_tty}'\'' | grep -iqE '\''^[^TXZ ]+ +(\\S+\\/)?g?\\.?(view|l?n?vim?x?|fzf)(diff)?(-wrapped)?$'\'''
+  local dir_act dir_flag
+  for dir_act dir_flag in pane_left L pane_down D pane_up U pane_right R; do
+    local pval="${K_VAL[$dir_act]}"
+    [ -n "$pval" ] && [ "$pval" != "-" ] || continue
+    for tok in ${=pval}; do
+      parse_key "$tok"
+      [ "$P_CMD" = 1 ] && continue
+      if [ "$P_PREFIX" = 1 ]; then
+        add_tmux prefix "" "$P_TMUX" "select-pane -$dir_flag"
+      else
+        add_tmux root "" "$P_TMUX" "if-shell \"$is_vim\" \"send-keys $P_TMUX\" \"select-pane -$dir_flag\""
+        add_tmux copy-mode-vi "" "$P_TMUX" "select-pane -$dir_flag"
+      fi
+    done
+  done
+
+  # Write generated files atomically.
+  print -rl -- "${tmux_lines[@]}" >"$out_dir/tmux.conf.tmp" && mv "$out_dir/tmux.conf.tmp" "$out_dir/tmux.conf"
+  print -rl -- "${proj_lines[@]}" >"$out_dir/projects.conf.tmp" && mv "$out_dir/projects.conf.tmp" "$out_dir/projects.conf"
+  print -rl -- "${kitty_lines[@]}" >"$out_dir/kitty.conf.tmp" && mv "$out_dir/kitty.conf.tmp" "$out_dir/kitty.conf"
+  print -rl -- "${cur_tmux_keys[@]}" >"$out_dir/.prev-tmux.tmp" && mv "$out_dir/.prev-tmux.tmp" "$out_dir/.prev-tmux"
+  print -rl -- "${cur_proj_keys[@]}" >"$out_dir/.prev-projects.tmp" && mv "$out_dir/.prev-projects.tmp" "$out_dir/.prev-projects"
+}
+
+needs_build() {
+  local f out_t src_t
+  local -a st=()
+  for f in "$out_dir/tmux.conf" "$out_dir/projects.conf" "$out_dir/kitty.conf"; do
+    [ -f "$f" ] || return 0
+  done
+  zstat -A st +mtime -- "$out_dir/tmux.conf" 2>/dev/null || return 0
+  out_t="$st[1]"
+  for f in "$defaults" "$user_conf" "${0:A}"; do
+    [ -f "$f" ] || continue
+    zstat -A st +mtime -- "$f" 2>/dev/null || continue
+    src_t="$st[1]"
+    [ "$src_t" -gt "$out_t" ] && return 0
+  done
+  return 1
+}
+
+show_list() {
+  load_all
+  local cur_sec="" k mark
+  for k in "${K_ORDER[@]}"; do
+    if [ "$K_SEC[$k]" != "$cur_sec" ]; then
+      [ -n "$cur_sec" ] && print ""
+      cur_sec="$K_SEC[$k]"
+      print -r -- "[$cur_sec]"
+    fi
+    mark=""
+    [ -n "$K_OVER[$k]" ] && mark="  (override)"
+    printf '  %-22s = %s%s\n' "$k" "$K_VAL[$k]" "$mark"
+  done
+  print ""
+  print -r -- "Defaults:  $defaults"
+  print -r -- "Overrides: $user_conf"
+}
+
+edit_keys() {
+  local target="$user_conf"
+  if [ "$1" = --repo ]; then
+    target="$defaults"
+  elif [ ! -f "$target" ]; then
+    mkdir -p "${target:h}"
+    cat >"$target" <<EOF
+# Your AgVim keybinding overrides.
+# Add any line from $defaults to override it, then save and quit.
+# AgVim will run \`agvim refresh\` automatically.
+#
+# Examples:
+#   item_prev = Cmd-Left Ctrl-Shift-Left Prefix-Left Alt-,
+#   item_next = Cmd-Right Ctrl-Shift-Right Prefix-Right Alt-.
+#   worktree_new = Cmd-n Alt-Shift-B Prefix-w
+EOF
+  fi
+  "${EDITOR:-nvim}" "$target"
+  build
+  "$lib/project" refresh
+}
+
+case "$1" in
+  build) build ;;
+  ensure)
+    exec >/dev/null 2>&1
+    needs_build && build
+    exit 0
+    ;;
+  list | "") show_list ;;
+  edit) edit_keys "$2" ;;
+  path)
+    print -r -- "defaults:  $defaults"
+    print -r -- "overrides: $user_conf"
+    ;;
+  reset)
+    rm -f "$user_conf"
+    build
+    "$lib/project" refresh
+    print -r -- "Reset keybindings to defaults ($defaults)."
+    ;;
+  -h | --help)
+    sed -n '2,10p' "${0:A}" | sed 's/^# \{0,1\}//'
+    ;;
+  *)
+    print -r -- "agvim keys: unknown subcommand '$1' (use: list, edit, path, build, reset)" >&2
+    exit 1
+    ;;
+esac

@@ -37,6 +37,8 @@ After a stop, other programs, such as a dev server, come back as a shell, so sta
 
 ## Keys
 
+All workspace and Neovim keybindings live in one file, [keys.conf](../keys.conf). To customize any key without touching the repo, run `agvim keys edit` (which edits `~/.config/agvim/keys.conf` and refreshes everything), or edit [keys.conf](../keys.conf) directly and run `agvim refresh`. Run `agvim keys` to see every active binding, or `agvim keys reset` to go back to defaults.
+
 | Key | What it does |
 |---|---|
 | Alt-1..9, `Alt-,`, `Alt-.` | go to a number, previous, or next on the row whose numbers are lit (tabs at first) |
@@ -100,6 +102,9 @@ agvim skills source add https://github.com/you/your-kit
 # The workspace
 agvim continue               # what was open last time
 agvim refresh                # load changes to AgVim, keeping everything open
+agvim keys                   # show all keybindings (keys.conf + overrides)
+agvim keys edit              # customize keybindings in ~/.config/agvim/keys.conf
+agvim keys reset             # reset keybinding overrides back to defaults
 agvim save                   # save everything now (it's automatic too)
 agvim stop                   # save everything and stop it all
 agvim keep-running off       # closing the window stops it all (on by default)

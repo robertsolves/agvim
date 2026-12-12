@@ -185,6 +185,8 @@ if ! grep -qs -e '# agvim$' -e '\.local/bin' "$HOME/.zshrc"; then
   printf 'export PATH="$PATH:$HOME/.local/bin" # agvim\n' >>"$HOME/.zshrc"
   note "added ~/.local/bin to your PATH in ~/.zshrc"
 fi
+# Build keybinding configs from keys.conf (and ~/.config/agvim/keys.conf if present).
+"$REPO/lib/keys" build >/dev/null 2>&1 || true
 # AgVim's ⌘ keys (⌘3 to tab 3...) in any kitty window showing AgVim: one include
 # line in kitty.conf. The keys act only in windows titled AgVim. uninstall.sh removes it.
 kitty_keys="$("$REPO/lib/kitty-keys" add)" && [ -n "$kitty_keys" ] && note "$kitty_keys"

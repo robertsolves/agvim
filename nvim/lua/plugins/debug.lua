@@ -1,3 +1,5 @@
+local keys = require "configs.keys"
+
 return {
   {
     "mfussenegger/nvim-dap",
@@ -7,49 +9,55 @@ return {
       "theHamsta/nvim-dap-virtual-text",
       "mfussenegger/nvim-dap-python",
     },
-    -- VS Code keys. The <leader>d keys live in mappings.lua.
-    keys = {
+    -- Keys live in keys.conf (both <Leader>d* and F5/F9/F10/F11).
+    keys = keys.lazy {
       {
-        "<F5>",
+        "dap_continue",
         function()
           require("dap").continue()
         end,
         desc = "Debug: start / continue",
+        fallback = "<Leader>dc F5",
       },
       {
-        "<S-F5>",
+        "dap_terminate",
         function()
           require("dap").terminate()
         end,
         desc = "Debug: stop",
+        fallback = "<Leader>de Shift-F5",
       },
       {
-        "<F9>",
+        "dap_breakpoint",
         function()
           require("dap").toggle_breakpoint()
         end,
         desc = "Debug: toggle breakpoint",
+        fallback = "<Leader>db F9",
       },
       {
-        "<F10>",
+        "dap_step_over",
         function()
           require("dap").step_over()
         end,
         desc = "Debug: step over",
+        fallback = "<Leader>dj F10",
       },
       {
-        "<F11>",
+        "dap_step_into",
         function()
           require("dap").step_into()
         end,
         desc = "Debug: step into",
+        fallback = "<Leader>dl F11",
       },
       {
-        "<S-F11>",
+        "dap_step_out",
         function()
           require("dap").step_out()
         end,
         desc = "Debug: step out",
+        fallback = "<Leader>dk Shift-F11",
       },
     },
     config = function()
