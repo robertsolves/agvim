@@ -119,7 +119,9 @@ render() {
     dot="$(dot_of "$s")"
     item "w$n" "⎇ $branch" "$dot" 1 "$([ "$shown" = "$s" ] && print 1)"
     if [ "$shown" = "$s" ]; then
-      right="#[fg=#7f858e]#(~/.local/bin/agvim _worktree stat ${(q)dir} ${(q)base}) #[range=user|wtmerge]#[fg=#2c2e33]#[bg=#2c2e33,fg=#e6e8eb] Merge #[bg=#202226,fg=#2c2e33]#[norange] "
+      # Pass sanitized project and session names, not raw dir/base: a branch with )
+      # or # would break tmux's #(...) format.
+      right="#[fg=#7f858e]#(~/.local/bin/agvim _worktree stat ${(q)p} ${(q)s}) #[range=user|wtmerge]#[fg=#2c2e33]#[bg=#2c2e33,fg=#e6e8eb] Merge #[bg=#202226,fg=#2c2e33]#[norange] "
     fi
   done < <(rows "$p")
   out+=" #[range=user|wtnew]#[fg=#2c2e33]#[bg=#2c2e33,fg=#e6e8eb] + Worktree #[bg=#202226,fg=#2c2e33]#[norange]"
@@ -128,8 +130,13 @@ render() {
 }
 
 # "from main · 4 files · 2 commits", for the right of the row.
+# Takes either (project, session) from the bar or (dir, base) directly.
 stat() {
-  local dir="$1" base="$2" files commits fork
+  local dir="$1" base="$2" row files commits fork
+  if [ ! -d "$dir" ] && row="$(row_of "$1" "$2")" && [ -n "$row" ]; then
+    dir="$(field "$row" 3)"
+    base="$(field "$row" 5)"
+  fi
   fork="$(git -C "$dir" merge-base "$base" HEAD 2>/dev/null)" || { print -r -- ""; return; }
   files="$(git -C "$dir" diff --name-only "$fork" 2>/dev/null | wc -l | tr -d ' ')"
   files=$((files + $(git -C "$dir" ls-files --others --exclude-standard 2>/dev/null | wc -l)))
@@ -304,7 +311,7 @@ close() {
   branch="$(field "$row" 2)"; dir="$(field "$row" 3)"; main="$(field "$row" 4)"; base="$(field "$row" 5)"
   local dirty="" keep=""
   dirty="$(changes "$main" "$dir")"
-  if [ -n "$dirty" ] && [[ "$force" != yes* ]]; then
+  if [ -n "$dirty" ] && [ "$force" != yes ]; then
     [ -t 0 ] || return 2
     print -r -- "$branch has changes that aren't committed:"
     print -r -- "$dirty" | head -20

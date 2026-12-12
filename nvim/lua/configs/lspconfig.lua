@@ -138,6 +138,10 @@ vim.api.nvim_create_user_command("XcodeBuildServer", function()
     vim.notify("No .xcworkspace above this file", vim.log.levels.ERROR)
     return
   end
+  if vim.fn.executable "xcode-build-server" ~= 1 then
+    vim.notify("xcode-build-server not found (brew install xcode-build-server)", vim.log.levels.ERROR)
+    return
+  end
   local dir = vim.fs.dirname(workspace)
   local result = vim
     .system({

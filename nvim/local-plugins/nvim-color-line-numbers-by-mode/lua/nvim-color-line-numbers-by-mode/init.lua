@@ -15,6 +15,7 @@ local defaults = {
 
 local config = vim.deepcopy(defaults)
 local theme_line_nr = nil
+local theme_cursor_line_nr = nil
 
 -- Normalises sub-modes like "niI", "V" and "\22" (Ctrl-V) to one key.
 local function mode_key(mode)
@@ -30,9 +31,20 @@ local function apply()
     if color then
         vim.api.nvim_set_hl(0, "CursorLineNr", { fg = color, bold = true })
         vim.api.nvim_set_hl(0, "LineNr", { fg = color })
-    elseif theme_line_nr then
-        vim.api.nvim_set_hl(0, "LineNr", theme_line_nr)
+    else
+        if theme_line_nr then
+            vim.api.nvim_set_hl(0, "LineNr", theme_line_nr)
+        end
+        if theme_cursor_line_nr then
+            vim.api.nvim_set_hl(0, "CursorLineNr", theme_cursor_line_nr)
+        end
     end
+end
+
+local function capture_and_apply()
+    theme_line_nr = vim.api.nvim_get_hl(0, { name = "LineNr", link = false })
+    theme_cursor_line_nr = vim.api.nvim_get_hl(0, { name = "CursorLineNr", link = false })
+    apply()
 end
 
 -- Setup function.
@@ -41,19 +53,12 @@ function M.setup(opts)
     local group = vim.api.nvim_create_augroup("ColorLineNumbersByMode", { clear = true })
     vim.api.nvim_create_autocmd("ModeChanged", { group = group, callback = apply })
     -- Themes reset highlights, so remember the theme colour and re-apply ours.
-    vim.api.nvim_create_autocmd("ColorScheme", {
-        group = group,
-        callback = function()
-            theme_line_nr = vim.api.nvim_get_hl(0, { name = "LineNr", link = false })
-            apply()
-        end,
-    })
+    vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = capture_and_apply })
+    -- NvChad's theme picker reloads base46 without firing ColorScheme.
+    vim.api.nvim_create_autocmd("User", { group = group, pattern = "NvThemeReload", callback = capture_and_apply })
     -- Deferred so themes that load after plugins (e.g. NvChad's base46) don't
     -- overwrite the first colour.
-    vim.schedule(function()
-        theme_line_nr = vim.api.nvim_get_hl(0, { name = "LineNr", link = false })
-        apply()
-    end)
+    vim.schedule(capture_and_apply)
 end
 
 return M

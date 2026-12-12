@@ -7,6 +7,12 @@ local function with_desc(desc)
   return vim.tbl_extend("force", opts, { desc = desc })
 end
 
+-- Restore vim-tmux-navigator over NvChad's default <C-h/j/k/l> window mappings.
+map("n", "<C-h>", "<cmd>TmuxNavigateLeft<cr>", with_desc "Window left")
+map("n", "<C-j>", "<cmd>TmuxNavigateDown<cr>", with_desc "Window down")
+map("n", "<C-k>", "<cmd>TmuxNavigateUp<cr>", with_desc "Window up")
+map("n", "<C-l>", "<cmd>TmuxNavigateRight<cr>", with_desc "Window right")
+
 --------------------------------------------------------------------------------
 -- General Mappings
 --------------------------------------------------------------------------------
@@ -151,14 +157,19 @@ map("n", "<Leader>dk", dap "step_out", with_desc "Step out")
 map("n", "<Leader>dc", dap "continue", with_desc "Continue")
 map("n", "<Leader>db", dap "toggle_breakpoint", with_desc "Toggle breakpoint")
 map("n", "<Leader>dd", function()
-  require("dap").set_breakpoint(vim.fn.input "Breakpoint condition: ")
+  local cond = vim.fn.input "Breakpoint condition: "
+  if cond ~= "" then
+    require("dap").set_breakpoint(cond)
+  end
 end, with_desc "Set conditional breakpoint")
 map("n", "<Leader>de", dap "terminate", with_desc "Terminate debugger")
 map("n", "<Leader>dr", dap "run_last", with_desc "Run last session")
 map("n", "<Leader>du", function()
+  require "dap"
   require("dapui").toggle()
 end, with_desc "Toggle debugger UI")
 map({ "n", "v" }, "<Leader>dh", function()
+  require "dap"
   require("dapui").eval()
 end, with_desc "Evaluate expression")
 

@@ -68,6 +68,9 @@ end
 --------------------------------------------------------------------------------
 
 local lldb_dap = vim.trim(vim.fn.system { "xcrun", "-f", "lldb-dap" })
+if vim.v.shell_error ~= 0 or lldb_dap == "" then
+  lldb_dap = "lldb-dap"
+end
 dap.adapters.lldb = { type = "executable", command = lldb_dap, name = "lldb" }
 
 dap.adapters.swift = function(callback, config)

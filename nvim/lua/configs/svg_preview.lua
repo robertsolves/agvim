@@ -8,6 +8,10 @@ function M.preview()
     return Snacks.image.hover()
   end
 
+  if vim.fn.executable "rsvg-convert" ~= 1 then
+    vim.notify("rsvg-convert not found (brew install librsvg)", vim.log.levels.ERROR)
+    return
+  end
   local base = vim.fn.tempname()
   vim.fn.writefile(vim.api.nvim_buf_get_lines(0, 0, -1, false), base .. ".svg")
   local result = vim

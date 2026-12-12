@@ -10,9 +10,11 @@ autocmd("FileType", {
     local ft = vim.bo[args.buf].filetype:match "^[^.]+"
     local lang = ft and vim.treesitter.language.get_lang(ft)
     if lang and pcall(vim.treesitter.start, args.buf, lang) then
-      vim.wo[0][0].foldexpr = "v:lua.vim.treesitter.foldexpr()"
-      vim.wo[0][0].foldmethod = "expr"
-      vim.wo[0][0].foldlevel = 99
+      for _, win in ipairs(vim.fn.win_findbuf(args.buf)) do
+        vim.wo[win][0].foldexpr = "v:lua.vim.treesitter.foldexpr()"
+        vim.wo[win][0].foldmethod = "expr"
+        vim.wo[win][0].foldlevel = 99
+      end
     end
   end,
 })

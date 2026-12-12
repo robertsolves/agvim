@@ -435,7 +435,9 @@ case "$cmd" in
       target="$(current_project)" || {
         target="$(raw_current)" && is_console "$target" || target=""
       }
-      [ -n "$target" ] && [ "$target" != agvim ] || target="$(pick_rename)" || exit 0
+      if [ -z "$target" ] || [ "$target" = agvim ]; then
+        target="$(pick_rename)" || { rc=$?; [ "$rc" = 130 ] && exit 0; exit "$rc"; }
+      fi
     fi
     new_name="$args[1]"
     if [ -z "$new_name" ]; then
@@ -450,7 +452,9 @@ case "$cmd" in
     # Without -p it asks to be sure, also for a name typed after delete.
     if [ -z "$project" ]; then
       project="$args[1]"
-      [ -n "$project" ] || project="$(pick_project "delete")" || exit 0
+      if [ -z "$project" ]; then
+        project="$(pick_project "delete")" || { rc=$?; [ "$rc" = 130 ] && exit 0; exit "$rc"; }
+      fi
       if [ -t 0 ]; then
         print -rn -- "Delete $project? Its tabs close; its folders stay. (y/N) "
         read -r answer
@@ -516,8 +520,8 @@ case "$cmd" in
     [ -n "$TMUX_PANE" ] || die "run it in the tab you want to rename"
     new_name="${*//$'\t'/ }"
     [ -n "${new_name// /}" ] || die "usage: agvim name <text>"
-    tmux rename-window -t "$TMUX_PANE" "$new_name"
-    tmux set-option -w -t "$TMUX_PANE" @named 1
+    tmux rename-window -t "$TMUX_PANE" -- "$new_name" &&
+      tmux set-option -w -t "$TMUX_PANE" @named 1
     ;;
   refresh) exec "$lib/project" refresh ;;
   save) exec "$lib/project" save-all ;;
@@ -596,7 +600,7 @@ case "$cmd" in
       "") ;;
       auto) rm -f "$config" ;;
       *)
-        app="$1"
+        app="${1%/}"
         [[ "$app" == *.app ]] || app="$app.app"
         for dir in "" /Applications/ ~/Applications/ /System/Applications/Utilities/; do
           [ -d "$dir$app" ] && { app="$dir$app"; break; }

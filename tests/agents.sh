@@ -82,7 +82,10 @@ echo "agent without hooks: $(grep -c 'waiting for you in A · kilo' ~/notified) 
 tmux kill-window -t '=A:=kilo'; tmux kill-window -t '=A:=hooked'
 
 echo "--- running"
+tmux new-window -d -t '=A:' -n pager 'cat'; sleep .5
 agvim agents --running --print | grep -c claude | xargs echo "running lists claude:"
+agvim agents --running --print | grep -c cat | xargs echo "running lists pager:"
+tmux kill-window -t '=A:=pager'
 
 echo "--- init"
 mkdir ~/code/r && print '[package]' > ~/code/r/Cargo.toml && print 'x' > ~/code/r/CLAUDE.md
@@ -94,6 +97,11 @@ echo "--- skills"
 lib=~/mylib; mkdir -p $lib/commands $lib/skills/tidy; print 'Say hi.' > $lib/commands/hi.md; print -- '---\nname: tidy\n---\nTidy up.' > $lib/skills/tidy/SKILL.md
 mkdir -p ~/.config/agvim; print -l "mine	$lib" > ~/.config/agvim/library
 agvim skills add hi -C ~/code/a; agvim skills list -C ~/code/a
+echo "skills -C first: $(agvim skills -C ~/code/a list | grep -c 'hi  (mine)')"
+mkdir -p ~/code/a/.agents/skills/tidy; print old > ~/code/a/.agents/skills/tidy/OLD
+agvim skills add tidy -C ~/code/a >/dev/null
+echo "tidy nested: $([ -d ~/code/a/.agents/skills/tidy/tidy ] && echo 1 || echo 0)"
+agvim skills remove tidy -C ~/code/a >/dev/null
 echo "only that one: $(ls ~/code/a/.agents/*(N) ~/code/a/.agents/*/*(N) 2>/dev/null | grep -c tidy)"
 agvim skills remove hi -C ~/code/a; echo "after remove: $(agvim skills list -C ~/code/a | wc -l | tr -d ' ')"
 
@@ -116,5 +124,6 @@ echo "env copied: $(cat $d/.env)"
 echo "unchanged: $(agvim _worktree stat $d main)"
 print SECRET=2 > $d/.env
 echo "edited: $(agvim _worktree stat $d main)"
+echo "stat by session: $(agvim _worktree stat A A-wt-envy)"
 agvim worktree close envy -p A </dev/null >/dev/null 2>&1; echo "close without asking: rc=$? env kept: $(cat $d/.env 2>/dev/null)"
 o kill-server 2>/dev/null; b kill-server 2>/dev/null; tmux kill-server 2>/dev/null

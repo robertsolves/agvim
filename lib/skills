@@ -120,10 +120,12 @@ apply() {
   for n in "${want[@]}"; do
     if [ -d "$src/skills/$n" ]; then
       mkdir -p "$dir/.agents/skills" "$dir/.claude/skills"
+      rm -rf -- "$dir/.agents/skills/$n" "$dir/.claude/skills/$n"
       cp -R "$src/skills/$n" "$dir/.agents/skills/$n"
       ln -s "../../.agents/skills/$n" "$dir/.claude/skills/$n"
     elif [ -f "$src/commands/$n.md" ]; then
       mkdir -p "$dir/.agents/commands" "$dir/.claude/commands"
+      rm -f -- "$dir/.claude/commands/$n.md"
       cp "$src/commands/$n.md" "$dir/.agents/commands/$n.md"
       ln -s "../../.agents/commands/$n.md" "$dir/.claude/commands/$n.md"
     else
@@ -187,14 +189,17 @@ pick() {
 }
 
 dir="" args=()
-cmd="$1"
-[ $# -gt 0 ] && shift
 while [ $# -gt 0 ]; do
   case "$1" in
     -C) [ $# -ge 2 ] || die "-C needs a folder"; dir="$2"; shift 2 ;;
     *) args+=("$1"); shift ;;
   esac
 done
+cmd=""
+if [ "${#args}" -gt 0 ]; then
+  cmd="$args[1]"
+  args[1]=()
+fi
 dir="$(project_dir "$dir")"
 
 case "$cmd" in

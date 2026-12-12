@@ -30,6 +30,10 @@ if copilot.startup_error then
   say("Copilot's service couldn't start: " .. tostring(copilot.startup_error))
   return finish(1)
 end
+if not copilot.initialized then
+  say "Copilot's service timed out starting."
+  return finish(1)
+end
 
 copilot.use_client(function(client)
   coroutine.wrap(function()
@@ -47,8 +51,8 @@ copilot.use_client(function(client)
       return finish(3)
     end
     local start_err, signin = api.sign_in_initiate(client)
-    if start_err or not signin.userCode or not signin.verificationUri then
-      say("Couldn't start signing in: " .. tostring(start_err and start_err.message or "no code"))
+    if start_err or not signin or not signin.userCode or not signin.verificationUri then
+      say("Couldn't start signing in: " .. tostring(start_err and (start_err.message or start_err) or "no code"))
       return finish(1)
     end
     say ""
@@ -61,8 +65,9 @@ copilot.use_client(function(client)
       vim.ui.open(signin.verificationUri)
     end
     local confirm_err, confirm = api.sign_in_confirm(client, { userCode = signin.userCode })
-    if confirm_err or tostring(confirm.status):lower() ~= "ok" then
-      say("Signing in didn't finish: " .. tostring(confirm_err and confirm_err.message or (confirm.error or {}).message))
+    if confirm_err or not confirm or tostring(confirm.status):lower() ~= "ok" then
+      local msg = confirm_err and (confirm_err.message or confirm_err) or ((confirm or {}).error or {}).message
+      say("Signing in didn't finish: " .. tostring(msg))
       return finish(1)
     end
     say("Signed in to GitHub as " .. confirm.user .. ".")

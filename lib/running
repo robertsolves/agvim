@@ -5,22 +5,22 @@
 #   running            the list, to pick from (agvim agents --running, prefix a)
 #   running --print    just the list
 #
-# An agent tab is one started as an agent (@agent), or running anything other than
-# a shell, Neovim or lazygit. Claude says when it's working, waiting or done (its
-# hooks, lib/attention); for the others, a bell means done.
+# An agent tab is one started as an agent (@agent), or running an agent listed in
+# lib/agents.tsv. Claude says when it's working, waiting or done (its hooks,
+# lib/attention); for the others, a bell means done.
 unset TMUX
 bar() { command tmux -L projects "$@"; }
 tab=$'\t'
 
 rows() {
-  tmux list-windows -a -F "#{session_name}${tab}#{?#{@parent},#{@parent},-}${tab}#{window_id}${tab}#{?#{window_name},#{window_name},-}${tab}#{?#{@agent},#{@agent},-}${tab}#{?#{pane_current_command},#{pane_current_command},-}${tab}#{?#{@agent-state},#{@agent-state},-}${tab}#{?#{@attention},#{@attention},-}${tab}#{pane_current_path}" 2>/dev/null |
-    while IFS=$tab read -r s parent win name agent cmd state attn dir; do
+  tmux list-windows -a -F "#{session_name}${tab}#{?#{@parent},#{@parent},-}${tab}#{window_id}${tab}#{?#{window_name},#{window_name},-}${tab}#{?#{@agent},#{@agent},-}${tab}#{?#{pane_current_command},#{pane_current_command},-}${tab}#{?#{@agent-state},#{@agent-state},-}${tab}#{?#{@attention},#{@attention},-}${tab}#{pane_current_path}${tab}#{pane_tty}" 2>/dev/null |
+    while IFS=$tab read -r s parent win name agent cmd state attn dir tty; do
       # Empty fields are "-": read would run two tabs together.
       [ "$parent" = - ] && parent=""
       [ "$agent" = - ] && agent=""
       [ "$state" = - ] && state=""
       [ "$attn" = - ] && attn=""
-      [ -n "$agent" ] || [[ "$cmd" != (-|)(zsh|bash|fish|sh|nvim|lazygit) ]] || continue
+      [ -n "$agent" ] || [ "$("${0:A:h}/attention" kind "$tty" </dev/null)" = agent ] || continue
       # Back at its shell: it ended.
       [[ "$cmd" == (-|)(zsh|bash|fish|sh) ]] && state=ended
       [ -n "$state" ] || state=running

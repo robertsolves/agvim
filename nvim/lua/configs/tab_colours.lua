@@ -40,6 +40,9 @@ local function push()
     return
   end
   local cmd = { vim.fn.expand "~/.local/bin/agvim", "_colours", "theme" }
+  if vim.fn.executable(cmd[1]) ~= 1 then
+    return
+  end
   vim.list_extend(cmd, list)
   vim.system(cmd)
 end

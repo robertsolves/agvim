@@ -19,17 +19,19 @@ return {
       -- (tmux/projects.conf). snacks wraps image data for one tmux; wrap it once
       -- more so the outer one passes it on, when the terminal around the bar can
       -- show it (kitty's graphics protocol).
-      local outer = vim.fn.system { "tmux", "-L", "projects", "list-clients", "-F", "#{client_termname}" }
-      if vim.env.TMUX and (outer:match "kitty" or outer:match "ghostty") then
-        vim.env.SNACKS_KITTY = "1"
-        local terminal = require "snacks.image.terminal"
-        terminal.write = function(data)
-          data = terminal.transform and terminal.transform(data) or data
-          data = "\027Ptmux;" .. data:gsub("\027", "\027\027") .. "\027\\"
-          if vim.api.nvim_ui_send then
-            vim.api.nvim_ui_send(data)
-          else
-            io.stdout:write(data)
+      if vim.env.TMUX then
+        local outer = vim.fn.system { "tmux", "-L", "projects", "list-clients", "-F", "#{client_termname}" }
+        if outer:match "kitty" or outer:match "ghostty" then
+          vim.env.SNACKS_KITTY = "1"
+          local terminal = require "snacks.image.terminal"
+          terminal.write = function(data)
+            data = terminal.transform and terminal.transform(data) or data
+            data = "\027Ptmux;" .. data:gsub("\027", "\027\027") .. "\027\\"
+            if vim.api.nvim_ui_send then
+              vim.api.nvim_ui_send(data)
+            else
+              io.stdout:write(data)
+            end
           end
         end
       end

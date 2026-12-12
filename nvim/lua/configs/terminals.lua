@@ -34,9 +34,12 @@ local function claude_port()
   local dir = vim.env.CLAUDE_CONFIG_DIR ~= nil and vim.env.CLAUDE_CONFIG_DIR ~= "" and vim.env.CLAUDE_CONFIG_DIR .. "/ide"
     or "~/.claude/ide"
   for _, lock in ipairs(vim.fn.glob(vim.fn.expand(dir) .. "/*.lock", false, true)) do
-    local ok, data = pcall(vim.json.decode, table.concat(vim.fn.readfile(lock), "\n"))
-    if ok and data.pid == vim.fn.getpid() then
-      return vim.fn.fnamemodify(lock, ":t:r")
+    local rok, lines = pcall(vim.fn.readfile, lock)
+    if rok then
+      local ok, data = pcall(vim.json.decode, table.concat(lines, "\n"))
+      if ok and type(data) == "table" and data.pid == vim.fn.getpid() then
+        return vim.fn.fnamemodify(lock, ":t:r")
+      end
     end
   end
 end
@@ -186,7 +189,7 @@ end
 -- Space tS: pick skills and slash commands for this project (agvim skills).
 function M.skills()
   local agvim = vim.fn.expand "~/.local/bin/agvim"
-  tmux { "display-popup", "-E", "-w", "80%", "-h", "70%", "-d", vim.fn.getcwd(), agvim .. " skills" }
+  tmux { "display-popup", "-E", "-w", "80%", "-h", "70%", "-d", vim.fn.getcwd(), vim.fn.shellescape(agvim) .. " skills" }
 end
 
 return M

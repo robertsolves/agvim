@@ -722,9 +722,14 @@ case "$cmd" in
     if [ $# -eq 0 ]; then
       "$lib/tab" new "$(tmux display -p -t "=$name:" '#{session_id}')"
     else
-      # A shell when it ends ($then_shell). An agent gets its flags.
-      run="$*"
-      [ $# -eq 1 ] && [ -n "$launch[$1]" ] && run="$launch[$1]"
+      # A shell when it ends ($then_shell). An agent gets its flags, even with
+      # extra arguments (agvim tab claude --continue).
+      if [ -n "$launch[$1]" ]; then
+        run="$launch[$1]"
+        [ $# -gt 1 ] && run="$run ${(j: :)${(@q)@[2,-1]}}"
+      else
+        run="$*"
+      fi
       win_id="$(tmux new-window -P -F '#{window_id}' -t "=$name:" -n "${1:t}" -c "$(tmux display -p -t "=$name:" '#{session_path}')" "$run$then_shell")"
       # An agent's tab is marked, for agvim send and the list of agents, whatever
       # arguments it was given (agvim tab claude --continue).
