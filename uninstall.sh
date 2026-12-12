@@ -163,6 +163,8 @@ extension_id=io.github.robertsolves.agvim.finder.extension
 if [ -d "$HOME/Applications/agvim Finder.app" ]; then
   pluginkit -e ignore -i "$extension_id" 2>/dev/null
   pluginkit -r "$HOME/Applications/agvim Finder.app/Contents/PlugIns/agvim-extension.appex" 2>/dev/null
+  [ -d "$HOME/Applications/agvim Finder.app/Contents/Helpers/AgVim.app" ] &&
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$HOME/Applications/agvim Finder.app/Contents/Helpers/AgVim.app" 2>/dev/null
   pkill -f agvim-extension
 fi
 rm -rf "$HOME/Applications/agvim Finder.app" "$HOME/Library/Application Scripts/$extension_id"
@@ -214,6 +216,9 @@ else
   printf '\nHomebrew packages stay: other things may use them. To remove them too: brew uninstall %s\n' "$(brew_formulae | tr '\n' ' ')"
 fi
 
+# kitty as AgVim (lib/terminal): out of Launch Services before it goes.
+[ -d "$HOME/.config/agvim/AgVim.app" ] &&
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$HOME/.config/agvim/AgVim.app" 2>/dev/null
 rm -rf "$HOME/.config/agvim"
 
 if [ "$DELETE_REPO" = 1 ]; then

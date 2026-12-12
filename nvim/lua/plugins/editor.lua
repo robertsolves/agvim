@@ -31,6 +31,27 @@ return {
     "nvim-tree/nvim-tree.lua",
     -- Open the tree on start, then put the cursor back in the file you opened.
     init = function()
+      local reload_timer = vim.uv.new_timer()
+      local function reload_tree()
+        reload_timer:stop()
+        reload_timer:start(
+          250,
+          0,
+          vim.schedule_wrap(function()
+            if not package.loaded["nvim-tree.api"] then
+              return
+            end
+            if vim.api.nvim_get_mode().mode ~= "n" or vim.fn.getcmdwintype() ~= "" then
+              return
+            end
+            local api = require "nvim-tree.api"
+            if api.tree.is_visible() then
+              pcall(api.tree.reload)
+            end
+          end)
+        )
+      end
+
       vim.api.nvim_create_autocmd("VimEnter", {
         callback = function(data)
           if vim.g.diff_only then
@@ -43,6 +64,63 @@ return {
           end
         end,
       })
+
+      -- Refresh the tree when returning to Neovim or after files change externally
+      -- (agents, shells, lazygit), and poll root/git mtimes so git status and new
+      -- files update even while Neovim isn't focused.
+      local group = vim.api.nvim_create_augroup("AgvimNvimTreeRefresh", { clear = true })
+      vim.api.nvim_create_autocmd(
+        { "FocusGained", "BufWritePost", "FileChangedShellPost", "ShellCmdPost", "TermLeave", "TermClose", "DirChanged" },
+        { group = group, callback = reload_tree }
+      )
+      local last_sig = ""
+      local function git_dir_for(cwd)
+        local dotgit = cwd .. "/.git"
+        local st = vim.uv.fs_stat(dotgit)
+        if not st then
+          return nil
+        end
+        if st.type == "directory" then
+          return dotgit
+        end
+        if st.type == "file" then
+          local f = io.open(dotgit, "r")
+          if f then
+            local line = f:read "*l"
+            f:close()
+            local dir = line and line:match "^gitdir:%s*(.+)$"
+            if dir then
+              return dir:sub(1, 1) == "/" and dir or (cwd .. "/" .. dir)
+            end
+          end
+        end
+      end
+      local function disk_sig()
+        local cwd = vim.fn.getcwd()
+        local paths = { cwd }
+        local gd = git_dir_for(cwd)
+        if gd then
+          paths[#paths + 1] = gd .. "/HEAD"
+          paths[#paths + 1] = gd .. "/index"
+        end
+        local parts = {}
+        for _, p in ipairs(paths) do
+          local st = vim.uv.fs_stat(p)
+          parts[#parts + 1] = st and (st.mtime.sec .. ":" .. st.mtime.nsec .. ":" .. st.size) or "-"
+        end
+        return table.concat(parts, "|")
+      end
+      vim.uv.new_timer():start(
+        2000,
+        2000,
+        vim.schedule_wrap(function()
+          local sig = disk_sig()
+          if last_sig ~= "" and sig ~= last_sig then
+            reload_tree()
+          end
+          last_sig = sig
+        end)
+      )
     end,
     opts = function()
       local opts = require "nvchad.configs.nvimtree"
@@ -50,6 +128,14 @@ return {
       opts.on_attach = nvim_tree_on_attach
       -- Big repos need more than the default 400ms for git status.
       opts.git = vim.tbl_extend("force", opts.git or {}, { timeout = 3000 })
+      -- Show git-ignored files (greyed out) instead of hiding them; `I` still toggles.
+      opts.filters = vim.tbl_extend("force", opts.filters or {}, { git_ignored = false })
+      -- Keep filesystem watchers responsive by ignoring noisy VCS/build folders.
+      opts.filesystem_watchers = vim.tbl_extend("force", opts.filesystem_watchers or {}, {
+        enable = true,
+        debounce_delay = 100,
+        ignore_dirs = { "/\\.git$", "/node_modules$", "/\\.dart_tool$", "/build$", "/target$", "/\\.venv$" },
+      })
       return opts
     end,
   },

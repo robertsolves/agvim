@@ -31,8 +31,10 @@ Leader is Space. `Space` then wait shows every key (which-key). `Space ch` opens
 |---|---|
 | `Space ff` / `Space fw` / `Space fb` | find file / grep / buffers |
 | `Ctrl-n` / `Space e` | toggle / focus file tree |
+| `I` in the file tree | hide / show git-ignored files (shown greyed out by default) |
 | `Tab` / `Shift-Tab` / `Space x` | next / previous / close buffer |
 | `Ctrl-h/j/k/l` | move between splits and tmux panes |
+| `Tab` `Tab` quickly | next window (what `Ctrl-W w` does); one `Tab` still goes to the next buffer |
 | `gd` or `Space gd`, `Space gr`, `Space gi`, `Space fs` | definition, references, implementations, workspace symbols |
 | `K` or `Space I`, `Space ca`, `Space rs` | hover, code action, rename |
 | `Space fm` | format (also on save for Dart, Rust, Lua, Slint, Terraform; `:FormatToggle`) |

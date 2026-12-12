@@ -62,14 +62,16 @@ keep_colour() {
 }
 
 # Saves every minute while the bar is up, for a crash or a power cut. Changes to
-# tabs also save within seconds (tmux.conf hooks, lib/project save-soon).
+# tabs also save within seconds (tmux.conf hooks, lib/project save-soon). Looks for a
+# new release after the first minute, then every six hours (lib/auto-update --check).
 autosave() {
-  local pid
+  local pid n=0
   pid="$(bar show -gqv @autosave)"
   [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && return
   {
     while sleep 60 && bar has-session -t '=projects' 2>/dev/null; do
       "$repo/lib/project" save-all
+      (( n++ % 360 == 0 )) && "$repo/lib/auto-update" --check </dev/null >/dev/null 2>&1 &!
     done
   } >/dev/null 2>&1 </dev/null &!
   bar set -g @autosave "$!"
@@ -131,13 +133,17 @@ case "$1" in
       # a renamed project is still the same session.
       sid="$(env -u TMUX tmux display -p -t "=$name:" '#{session_id}')"
       [ -n "$sid" ] || { sleep 1; continue; } # display-message prints nothing, and succeeds, for a missing target
+      was_console=""
+      if [ ! -f "$store/$name" ] && { [ "$(env -u TMUX tmux show-options -qv -t "$sid" @console 2>/dev/null)" = 1 ] || [[ "$name" == Shell\ <-> ]]; }; then
+        was_console=1
+      fi
       while env -u TMUX tmux has-session -t "$sid" 2>/dev/null; do
         env -u TMUX tmux attach -t "$sid" || sleep 1 # not a tight loop if it keeps failing
       done
       name="$(bar display -p -t "$TMUX_PANE" '#{window_name}')" || exit 0
       # A console whose last shell you ended is closed: its tab goes, and it doesn't
-      # come back. (A crash takes the whole tmux with it, and it does come back.)
-      if [[ "$name" == Shell\ <-> ]] && [ ! -f "$store/$name" ] &&
+      # come back (even if renamed). (A crash takes the whole tmux with it, and it does come back.)
+      if { [ -n "$was_console" ] || [[ "$name" == Shell\ <-> ]]; } && [ ! -f "$store/$name" ] &&
         env -u TMUX tmux list-sessions >/dev/null 2>&1; then
         rm -rf "$store/.tabs/$name"
         exit 0

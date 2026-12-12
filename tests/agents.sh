@@ -13,7 +13,9 @@ for p in nvim lazygit; do print -l '#!/bin/zsh' '[[ "$*" == *--headless* ]] && e
 print -l '#!/bin/zsh' 'print -r -- "claude $*" >> ~/agent-args' "exec -a claude zsh -c 'while IFS= read -r l; do print -r -- \"\$l\" >> ~/claude-got; done'" > ~/stubs/claude; chmod +x ~/stubs/claude
 # Freebuff keeps its chat's log open, so the stub does too.
 print -l '#!/bin/zsh' 'print -r -- "freebuff $*" >> ~/agent-args' 'mkdir -p ~/fb/chats/${2:-fb-new}; exec 3>>~/fb/chats/${2:-fb-new}/log.jsonl; exec -a freebuff sleep 1000' > ~/stubs/freebuff; chmod +x ~/stubs/freebuff
-print -l '#!/bin/zsh' 'exit 0' > ~/stubs/osascript; chmod +x ~/stubs/osascript
+print -l '#!/bin/zsh' 'print -r -- "${@[-1]}" >> ~/notified' > ~/stubs/osascript; chmod +x ~/stubs/osascript
+# An agent without hooks: works (its screen changes) for eight seconds, then waits.
+print -l '#!/bin/zsh' "exec -a kilo zsh -c 'for i in {1..80}; do print working \$i; sleep .1; done; exec -a kilo sleep 1000'" > ~/stubs/kilo; chmod +x ~/stubs/kilo
 [ -n "$AGVIM_TEST_TMUX" ] && cp "$AGVIM_TEST_TMUX" ~/stubs/tmux
 export PATH="$HOME/stubs:$HOME/.local/bin:$PATH"
 git config --global user.email t@t; git config --global user.name t; git config --global init.defaultBranch main
@@ -68,6 +70,16 @@ echo "tab dot: $(tmux show -wqv -t '=A:=claude' @attention) bar state: $(b show 
 tmux select-window -t '=A:=claude'; agvim _attention sync; sleep .3
 echo "after looking: tab=$(tmux show -wqv -t '=A:=claude' @attention). bar state stays: $(b show -wqv -t '=projects:=A' @agent-state)."
 echo "mode=$(tmux display -p -t '=A:' '#{pane_in_mode}') bar mode=$(b display -p -t '=projects:' '#{pane_in_mode}')"
+
+echo "--- notifications"
+: > ~/notified
+o send-keys -t o -H 1b 5b 4f; sleep .5 # focus out: AgVim isn't in front, so it notifies
+echo "bar in front: $(b list-clients -F '#{client_flags}' | grep -c focused)"
+tmux new-window -d -t '=A:' -n kilo 'kilo; true'
+tmux new-window -d -t '=A:' -n hooked 'kilo; true'; tmux set -w -t '=A:=hooked' @hooked 1
+upto 40 "grep -q 'in A · kilo' ~/notified"; sleep 2
+echo "agent without hooks: $(grep -c 'waiting for you in A · kilo' ~/notified) with hooks: $(grep -c 'in A · hooked' ~/notified)"
+tmux kill-window -t '=A:=kilo'; tmux kill-window -t '=A:=hooked'
 
 echo "--- running"
 agvim agents --running --print | grep -c claude | xargs echo "running lists claude:"

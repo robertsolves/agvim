@@ -38,6 +38,14 @@ echo "bar tab kept: $(b list-windows -t '=projects' -F '#W' | grep -cx A)"
 b select-window -t '=projects:=A'; sleep 2.5
 echo "A back: $(win)"
 
+echo "--- closing a project from its own shell stops its processes, even with keep-running on"
+tmux send-keys -t '=A:=shell 1' "nohup sleep 6666 >/dev/null 2>&1 & sleep .3; agvim close" Enter
+upto 20 "! tmux has-session -t '=A' 2>/dev/null"
+sleep 4
+echo "project closed from inside: session=$(tmux has-session -t '=A' 2>/dev/null && echo 1 || echo 0) bg=$(pgrep -f 'sleep 6666' >/dev/null && echo 1 || echo 0)"
+pkill -9 -f 'sleep 6666' 2>/dev/null
+agvim open -p A </dev/null >/dev/null 2>&1; upto 20 "tmux has-session -t '=A' 2>/dev/null"; sleep 1
+
 echo "--- a crash: both servers gone at once"
 b kill-server; tmux kill-server; sleep .5
 o kill-server 2>/dev/null; window "agvim continue"; upto 20 "b list-windows -t '=projects' -F '#W' | grep -qx A"; b select-window -t '=projects:=A'; upto 40 "win | grep -q 'late tab'"

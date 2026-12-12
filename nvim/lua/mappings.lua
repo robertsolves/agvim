@@ -19,6 +19,43 @@ end, with_desc "Insert comment separator")
 -- Exit terminal mode using 'C-w'.
 map("t", "<C-w>", "<C-\\><C-N>", opts)
 
+-- Tab twice quickly: the next window (what Ctrl-w w does). One Tab waits a moment
+-- for the second, then does what it did before: the next buffer.
+local double_tab_ms = 250
+local last_tab = 0
+local tab_seq = 0
+local single_tab
+
+map("n", "<Tab>", function()
+  local now = (vim.uv or vim.loop).hrtime() / 1e6
+  if now - last_tab <= double_tab_ms then
+    last_tab = 0
+    tab_seq = tab_seq + 1
+    if single_tab and not single_tab:is_closing() then
+      single_tab:stop()
+      single_tab:close()
+    end
+    single_tab = nil
+    vim.cmd "wincmd w"
+  else
+    last_tab = now
+    tab_seq = tab_seq + 1
+    local seq = tab_seq
+    if single_tab and not single_tab:is_closing() then
+      single_tab:stop()
+      single_tab:close()
+    end
+    single_tab = vim.defer_fn(function()
+      if tab_seq ~= seq then
+        return
+      end
+      single_tab = nil
+      last_tab = 0
+      require("nvchad.tabufline").next()
+    end, double_tab_ms)
+  end
+end, with_desc "Next buffer, or Tab twice quickly for the next window")
+
 -- Exit insert mode using 'jk'.
 map("i", "jk", "<Esc>", opts)
 
@@ -137,9 +174,10 @@ map("n", "<Leader>gs", "<cmd>Gitsigns stage_hunk<CR>", with_desc "Stage hunk")
 map("n", "<Leader>gu", "<cmd>Gitsigns reset_hunk<CR>", with_desc "Undo hunk (discard change)")
 map("n", "<Leader>gw", "<cmd>Gitsigns toggle_word_diff<CR>", with_desc "Toggle word-level diff")
 
--- lazygit in a floating terminal.
+-- lazygit in a floating terminal. TCELL_NEGOTIATE=disable avoids tcell/v3's
+-- capability probes stalling or mis-rendering inside nested tmux + libvterm.
 map("n", "<Leader>gg", function()
-  require("nvchad.term").toggle { pos = "float", id = "lazygit", cmd = "lazygit" }
+  require("nvchad.term").toggle { pos = "float", id = "lazygit", cmd = "TCELL_NEGOTIATE=disable lazygit" }
 end, with_desc "lazygit")
 
 --------------------------------------------------------------------------------

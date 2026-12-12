@@ -99,9 +99,16 @@ parse() {
   done
 }
 
-# The project this shell is in, if it's in one (a console isn't). In a popup from
-# kitty's menu bar, the one showing.
-current() {
+# A + Shell console (no saved project file): still one after being renamed (@console).
+is_console() {
+  [ -n "$1" ] && [ ! -f "$store/$1" ] && {
+    [[ "$1" == Shell\ <-> ]] || [ "$(tmux show-options -qv -t "=$1:" @console 2>/dev/null)" = 1 ]
+  }
+}
+
+# The bar tab or tmux session this shell is in (including a + Shell console). In a
+# popup from kitty's menu bar, the one showing.
+raw_current() {
   [ -n "$(tmux -L projects list-clients 2>/dev/null)" ] || return 1
   local s
   if [ -n "$AGVIM_POPUP" ]; then
@@ -111,7 +118,15 @@ current() {
     s="$(tmux display -p '#{session_name}' 2>/dev/null)" || return 1
   fi
   [ -n "$s" ] || return 1
-  [[ "$s" == Shell\ <-> && ! -f "$store/$s" ]] && return 1
+  print -r -- "$s"
+}
+
+# The project this shell is in, if it's in one (a console isn't). In a popup from
+# kitty's menu bar, the one showing.
+current() {
+  local s
+  s="$(raw_current)" || return 1
+  is_console "$s" && return 1
   print -r -- "$s"
 }
 
@@ -132,11 +147,14 @@ which_project() {
 # The same, but a + Shell console counts too: it has tabs, just no saved folders.
 which_session() {
   [ -n "$project" ] && { print -r -- "$project"; return; }
-  current && return
+  local s
+  if s="$(raw_current)"; then
+    print -r -- "$s"
+    return
+  fi
   if [ -n "$TMUX" ] && [ -z "$AGVIM_POPUP" ]; then
-    local s
     s="$(tmux display -p '#{session_name}' 2>/dev/null)"
-    [[ "$s" == Shell\ <-> ]] && { print -r -- "$s"; return; }
+    is_console "$s" && { print -r -- "$s"; return; }
   fi
   die "not in a project: say which with -p <name>"
 }
@@ -257,6 +275,20 @@ pick_project() {
   names="$("$lib/project" names)"
   [ -n "$names" ] || die "no projects yet"
   print -r -- "$names" | fzf --height=~15 --reverse --no-info --prompt="$1> "
+}
+
+# Asks which project or open shell console to rename.
+pick_rename() {
+  [ -t 0 ] || die "say which project with -p <name>"
+  local names consoles s
+  names="$("$lib/project" names)"
+  consoles=""
+  for s in ${(f)"$(tmux -L projects list-windows -t '=projects' -F '#{window_name}' 2>/dev/null)"}; do
+    [ "$s" != agvim ] && [ ! -f "$store/$s" ] && consoles+="${consoles:+$'\n'}$s"
+  done
+  local all="${names}${names:+${consoles:+$'\n'}}${consoles}"
+  [ -n "$all" ] || die "no projects yet"
+  print -r -- "$all" | fzf --height=~15 --reverse --no-info --prompt="rename> "
 }
 
 folder_arg() {
@@ -381,7 +413,11 @@ case "$cmd" in
     ;;
   close)
     parse "$@"
-    target="$(which_project)" || exit 1
+    if [ -n "$project" ]; then
+      target="$project"
+    else
+      target="$(current_project)" || target="$(which_session)" || exit 1
+    fi
     exec "$lib/project" close-tab "$target"
     ;;
   remove)
@@ -395,8 +431,11 @@ case "$cmd" in
     if [ -n "$project" ]; then
       target="$project"
     else
-      # The project you're in, else ask which.
-      target="$(current_project)" || target="$(pick_project "rename")" || exit 0
+      # The project or shell tab you're in (not agvim, which keeps its name), else ask which.
+      target="$(current_project)" || {
+        target="$(raw_current)" && is_console "$target" || target=""
+      }
+      [ -n "$target" ] && [ "$target" != agvim ] || target="$(pick_rename)" || exit 0
     fi
     new_name="$args[1]"
     if [ -z "$new_name" ]; then

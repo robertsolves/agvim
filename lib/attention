@@ -109,7 +109,7 @@ fg_kind() {
 typeset -A busy_since
 typeset -A kind_of sig_of looked_at
 watch_tick() {
-  local now="$EPOCHSECONDS" changed="" win state at tty act was cmd kind shown line f
+  local now="$EPOCHSECONDS" changed="" win state at tty act hooked was cmd kind shown line f
   # Few processes a second: the window shown in a focused window of the bar, and
   # every tab with its clients, each in one tmux call.
   local bar_rows rows
@@ -117,7 +117,7 @@ watch_tick() {
   bar_rows=("${(@f)$(bar display -p -t '=projects:' '#{pane_tty}' \; list-clients -F '#{client_flags}' 2>/dev/null)}")
   flags="${(j: :)bar_rows[2,-1]}" # also for the loop in watch: how often to look
   # "-" for no value: read joins empty fields between tabs.
-  rows="$(tmux list-clients -F 'C	#{client_tty}	#{window_id}' \; list-windows -a -F 'W	#{window_id}	#{?#{@agent-state},#{@agent-state},-}	#{?#{@agent-at},#{@agent-at},0}	#{?#{@agent-kind},#{@agent-kind},-}	#{pane_tty}	#{window_activity}	#{pane_current_command}' 2>/dev/null)"
+  rows="$(tmux list-clients -F 'C	#{client_tty}	#{window_id}' \; list-windows -a -F 'W	#{window_id}	#{?#{@agent-state},#{@agent-state},-}	#{?#{@agent-at},#{@agent-at},0}	#{?#{@agent-kind},#{@agent-kind},-}	#{pane_tty}	#{window_activity}	#{?#{@hooked},1,-}	#{pane_current_command}' 2>/dev/null)"
   shown=""
   if [[ "$flags" == *focused* ]]; then
     for line in ${(f)rows}; do
@@ -127,7 +127,7 @@ watch_tick() {
   for line in ${(f)rows}; do
     [[ "$line" == W* ]] || continue
     f=("${(@ps:\t:)line}") # (not read <<<: zsh writes a file for each)
-    win="$f[2]" state="$f[3]" at="$f[4]" was="$f[5]" tty="$f[6]" act="$f[7]" cmd="$f[8]"
+    win="$f[2]" state="$f[3]" at="$f[4]" was="$f[5]" tty="$f[6]" act="$f[7]" hooked="$f[8]" cmd="$f[9]"
     seen[$tty]=1
     # What runs there is looked up again when the program in front changes, and
     # every ten seconds anyway (an agent behind a "zsh -c" wrapper).
@@ -143,6 +143,7 @@ watch_tick() {
       new) unset "busy_since[$win]"; looked_at[$tty]=0; continue ;; # look again next second
       "")
         unset "busy_since[$win]"
+        [ "$hooked" = - ] || tmux set-option -wu -t "$win" @hooked # the next agent here may have none
         [ -n "$state" ] || continue
         if [ "$was" = busy ] && [ "$state" = working ] && [ "$win" != "$shown" ]; then
           put "$win" done
@@ -180,7 +181,13 @@ watch_tick() {
     else
       unset "busy_since[$win]"
       [ "$state" = working ] || continue
-      if [ "$win" = "$shown" ]; then tmux set-option -wu -t "$win" @agent-state; else put "$win" done; fi
+      if [ "$win" = "$shown" ]; then
+        tmux set-option -wu -t "$win" @agent-state
+      else
+        put "$win" done
+        # Claude's hooks and Codex's bell send their own (hooked).
+        [ "$hooked" = 1 ] || notify "$win" "An agent is waiting for you"
+      fi
       changed=1
     fi
   done
@@ -196,13 +203,11 @@ watch_tick() {
   for c in ${(f)"$(bar list-clients -F '#{client_name}')"}; do bar refresh-client -S -t "$c"; done
 }
 
-notify() {
-  command -v osascript >/dev/null || return 0
+notify() { # window, message
   focused && return 0
   local where
   where="$(tmux display -p -t "$1" '#{session_name} · #{window_name}')"
-  osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' \
-    "AgVim" "$2 in $where" &!
+  "$here/notify" "$2 in $where"
 }
 
 mark() { # window, state
@@ -218,10 +223,21 @@ mark() { # window, state
   if [ "$state" = waiting ]; then notify "$win" "An agent needs you"; else notify "$win" "An agent finished"; fi
 }
 
+# Nudge lazygit (tcell/v3) in window $1 to do a full repaint so switching tabs,
+# resizing, or refreshing tmux never leaves it blank or half-drawn.
+redraw_lazygit() { # window_id
+  local tty pids
+  tty="$(tmux display -p -t "$1" '#{pane_tty}' 2>/dev/null)"
+  [ -n "$tty" ] || return 0
+  pids=(${(f)"$(ps -t "${tty#/dev/}" -o pid=,comm= 2>/dev/null | awk '$2 == "lazygit" || $2 ~ /\/lazygit$/ { print $1 }')"})
+  (( $#pids )) && kill -WINCH $pids 2>/dev/null
+}
+
 case "$1" in
   set)
     [ -n "$TMUX_PANE" ] || exit 0
     win="$(tmux display -p -t "$TMUX_PANE" '#{window_id}')"
+    tmux set-option -w -t "$win" @hooked 1
     put "$win" "${2:-done}"
     mark "$win" "$2"
     ;;
@@ -231,6 +247,7 @@ case "$1" in
   clear)
     [ -n "$TMUX_PANE" ] || exit 0
     remember_session # also for one that started before AgVim kept these
+    tmux set-option -w -t "$TMUX_PANE" @hooked 1
     put "$TMUX_PANE" working
     tmux set-option -wu -t "$TMUX_PANE" @attention
     sync_bar
@@ -243,11 +260,13 @@ case "$1" in
     agents=(${(f)"$(grep -v '^#' "$here/agents.tsv" | cut -f2)"})
     tty="$(tmux display -p -t "$2" '#{pane_tty}')"
     [ "$(fg_kind "$tty")" = agent ] || exit 0
+    tmux set-option -w -t "$2" @hooked 1
     mark "$2" done
     ;;
   sync)
     shown="$(visible)"
     [ -z "$shown" ] || tmux set-option -wu -t "$shown" @attention
+    [ -z "$shown" ] || redraw_lazygit "$shown"
     # A command that ended is done until you look at its tab (watch_tick).
     if [ -n "$shown" ] && [ "$(tmux show-options -wqv -t "$shown" @agent-kind)" = busy ] &&
       [ "$(tmux show-options -wqv -t "$shown" @agent-state)" = done ]; then
@@ -264,6 +283,10 @@ case "$1" in
       fi
     done
     sync_bar
+    ;;
+  redraw)
+    shown="$(visible)"
+    [ -z "$shown" ] || redraw_lazygit "$shown"
     ;;
   kind)
     agents=(${(f)"$(grep -v '^#' "$here/agents.tsv" | cut -f2)"})

@@ -43,7 +43,9 @@ nvim_sessions_here() {
 
 # What brings a saved tab's program back. Anything else comes back as a shell.
 # An agent starts with its flags (agents.tsv), and continues with them too.
-typeset -A resume=(nvim 'nvim .' lazygit lazygit)
+# TCELL_NEGOTIATE=disable keeps lazygit (tcell/v3) from stalling or mis-rendering
+# when it probes terminal modes in a detached or nested tmux window.
+typeset -A resume=(nvim 'nvim .' lazygit 'TCELL_NEGOTIATE=disable lazygit')
 typeset -A launch
 # Agents that can go back to one conversation by its id, as they say in their help
 # (claude --help, freebuff --help): a tab saved with its id comes back as that one.
@@ -214,6 +216,19 @@ save_now() {
   mv "$dir/tabs.tmp" "$dir/tabs"
 }
 
+# Size of the bar's pane (for new/restored project sessions so nvim and lazygit
+# start at the real terminal size instead of 80x24).
+pane_size() {
+  local w h
+  read -r w h <<<"$(bar display -p -t '=projects:' '#{pane_width} #{pane_height}' 2>/dev/null)"
+  if [[ "$w" == <-> && "$h" == <-> ]] && (( w >= 40 && h >= 10 )); then
+    h=$((h > 2 ? h - 2 : h)) # room for the project's bottom status bar
+    print -r -- "$w $h"
+  else
+    print -r -- "200 50"
+  fi
+}
+
 # Rebuilds exactly the tabs project $1 had, so one you closed stays closed (start puts
 # Neovim and lazygit back); $2 is its
 # first folder.
@@ -221,6 +236,7 @@ restore() {
   local name="$1"
   shift
   local dir="$store/.tabs/$name" first="${1:-$HOME}" active="" prev="" win_id=""
+  local sz=(${=$(pane_size)})
   local idx win act layout folder pane where prog named ftab colour sid
   local cmd=()
   typeset -A layouts
@@ -257,7 +273,7 @@ restore() {
       if tmux has-session -t "=$name" 2>/dev/null; then
         win_id="$(tmux new-window -d -P -F '#{window_id}' -t "=$name:" -n "$win" -c "$where" "${cmd[@]}")"
       else
-        win_id="$(tmux new-session -d -P -F '#{window_id}' -s "$name" -n "$win" -x 200 -y 50 -c "$where" "${cmd[@]}")"
+        win_id="$(tmux new-session -d -P -F '#{window_id}' -s "$name" -n "$win" -x "$sz[1]" -y "$sz[2]" -c "$where" "${cmd[@]}")"
       fi
       # Saves from the tmux hooks wait until every tab is back.
       [ "$prev" != "" ] || tmux set-option -t "$win_id" @restoring 1
@@ -307,9 +323,9 @@ ensure_lazygit() {
   fi
   print -r -- "$windows" | grep -qx lazygit && return 0
   if print -r -- "$windows" | grep -qx nvim; then
-    tmux new-window -d -a -t "=$1:=nvim" -n lazygit -c "$2" "lazygit; true"
+    tmux new-window -d -a -t "=$1:=nvim" -n lazygit -c "$2" "TCELL_NEGOTIATE=disable lazygit; true"
   else
-    tmux new-window -d -t "=$1:" -n lazygit -c "$2" "lazygit; true"
+    tmux new-window -d -t "=$1:" -n lazygit -c "$2" "TCELL_NEGOTIATE=disable lazygit; true"
   fi
 }
 
@@ -333,12 +349,17 @@ start() {
   if [ -s "$store/.tabs/$1/tabs" ]; then
     restore "$1" "${folders[@]}"
     own "$1"
-    [ "${#folders}" -eq 0 ] || ensure_lazygit "$1" "$folders[1]" # not for a console
+    if [ "${#folders}" -eq 0 ]; then
+      tmux set-option -t "=$1:" @console 1 2>/dev/null # a console, not a project
+    else
+      ensure_lazygit "$1" "$folders[1]"
+    fi
     return
   fi
   [ -f "$store/$1" ] || [ -n "$wt" ] || die "no project called $1"
   [ "${#folders}" -gt 0 ] || die "$1 has no folders left"
-  tmux new-session -d -s "$1" -n nvim -c "$folders[1]" "nvim .; true"
+  local sz=(${=$(pane_size)})
+  tmux new-session -d -s "$1" -n nvim -x "$sz[1]" -y "$sz[2]" -c "$folders[1]" "nvim .; true"
   own "$1"
   ensure_lazygit "$1" "$folders[1]"
   tmux new-window -d -t "=$1:" -n "shell 1" -c "$folders[1]"
@@ -375,9 +396,16 @@ refresh() {
   local state="${XDG_STATE_HOME:-$HOME/.local/state}/nvim"
   mkdir -p "$state"
   find "$state" -name 'agvim-refresh-*.vim' -mtime +1 -delete 2>/dev/null # earlier refreshes
-  local tty id file count=0
+  local tty id file prog pids count=0
   tmux list-panes -a -F '#{pane_tty}	#{pane_id}' 2>/dev/null | while IFS=$'\t' read -r tty id; do
-    [ "$(program_on "$tty")" = nvim ] || continue
+    prog="$(program_on "$tty")" || continue
+    if [ "$prog" = lazygit ]; then
+      # Reloading tmux.conf re-applies window-style; nudge lazygit to repaint cleanly.
+      pids=(${(f)"$(ps -t "${tty#/dev/}" -o pid=,comm= 2>/dev/null | awk '$2 == "lazygit" || $2 ~ /\/lazygit$/ { print $1 }')"})
+      (( $#pids )) && kill -WINCH $pids 2>/dev/null
+      continue
+    fi
+    [ "$prog" = nvim ] || continue
     file="$state/agvim-refresh-${id#%}.vim"
     tmux send-keys -t "$id" C-\\ C-n 2>/dev/null || continue # gone meanwhile
     # :AgvimRefresh (configs/refresh.lua) skips a Neovim with a terminal running in it.
@@ -429,6 +457,7 @@ save_all() {
 }
 
 close() {
+  trap '' HUP # closing from a shell inside this project must still finish stopping it
   check_name "$1"
   [ "$1" != agvim ] || return 0 # always stays open: lib/projects
   # No more saves but this one while it goes: one later would save it half closed.
@@ -439,14 +468,19 @@ close() {
     rm -rf "$store/.tabs/$1" # a console, not a project
   fi
   # Its worktrees (lib/worktree) close with it, saved the same way.
-  local wt
-  for wt in ${(f)"$(tmux list-sessions -F '#{session_name}	#{@parent}' 2>/dev/null | awk -F'\t' -v p="$1" '$2 == p { print $1 }')"}; do
-    tmux set-option -t "=$wt:" @closing 1
+  local wt wts=()
+  wts+=(${(f)"$(tmux list-sessions -F '#{session_name}	#{@parent}' 2>/dev/null | awk -F'\t' -v p="$1" '$2 == p { print $1 }')"})
+  [ ! -f "$store/.worktrees/$1" ] || wts+=(${(f)"$(cut -f1 "$store/.worktrees/$1")"})
+  for wt in ${(u)wts}; do
+    tmux has-session -t "=$wt" 2>/dev/null || continue
+    tmux set-option -t "=$wt:" @closing 1 2>/dev/null
     save "$wt" closing
     "$lib/tab" end "=$wt" # and all that runs in it (lib/tab)
   done
   # The bar's tab first: it starts its project again if it sees it stop.
-  [ -z "$2" ] || bar kill-window -t "$2" 2>/dev/null
+  local win="$2"
+  [ -n "$win" ] || win="$(bar list-windows -t '=projects' -F '#{window_name}	#{window_id}' 2>/dev/null | awk -F'\t' -v n="$1" '$1 == n { print $2 }')"
+  [ -z "$win" ] || bar kill-window -t "$win" 2>/dev/null
   "$lib/tab" end "=$1"
   if bar has-session -t '=projects' 2>/dev/null; then
     write_open
@@ -463,6 +497,7 @@ new_shell() {
   done
   tmux new-session -d -s "Shell $n" -n "shell 1" -c "$HOME"
   own "Shell $n"
+  tmux set-option -t "=Shell $n:" @console 1 2>/dev/null
   show "Shell $n"
 }
 
@@ -639,7 +674,7 @@ case "$cmd" in
   close-tab)                              # agvim close: finds the bar's tab itself
     check_name "$1"
     [ "$1" != agvim ] || die "agvim always stays: it's where you update it from"
-    [ -f "$store/$1" ] || tmux has-session -t "=$1" 2>/dev/null || die "no project called $1"
+    [ -f "$store/$1" ] || tmux has-session -t "=$1" 2>/dev/null || [ -s "$store/.tabs/$1/tabs" ] || die "no project called $1"
     close "$1" "$(bar list-windows -t '=projects' -F '#{window_name}	#{window_id}' 2>/dev/null | awk -F'\t' -v n="$1" '$1 == n { print $2 }')"
     ;;
   rename)
@@ -647,8 +682,10 @@ case "$cmd" in
     [ "$1" != agvim ] || die "agvim keeps its name"
     new_name="$(clean "$2")"
     [ -n "$new_name" ] || die "that name has nothing usable in it"
-    [ ! -e "$store/$new_name" ] && ! tmux has-session -t "=$new_name" 2>/dev/null || die "$new_name exists already"
-    [ -f "$store/$1" ] || tmux has-session -t "=$1" 2>/dev/null || die "no project called $1"
+    [ ! -e "$store/$new_name" ] && ! tmux has-session -t "=$new_name" 2>/dev/null &&
+      ! bar list-windows -t '=projects' -F '#{window_name}' 2>/dev/null | grep -qxF -- "$new_name" ||
+      die "$new_name exists already"
+    [ -f "$store/$1" ] || tmux has-session -t "=$1" 2>/dev/null || [ -s "$store/.tabs/$1/tabs" ] || die "no project called $1"
     [ ! -f "$store/$1" ] || mv "$store/$1" "$store/$new_name"
     [ ! -d "$store/.tabs/$1" ] || mv "$store/.tabs/$1" "$store/.tabs/$new_name"
     tmux rename-session -t "=$1" "$new_name" 2>/dev/null
@@ -675,6 +712,7 @@ case "$cmd" in
       rename_open "$1" "$new_name" # so it still reopens with agvim continue
     fi
     print -r -- "$1 is now $new_name"
+    "$lib/worktree" render "$new_name" >/dev/null 2>&1 </dev/null &!
     ;;
   tab)
     check_name "$1"

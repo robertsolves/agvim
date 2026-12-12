@@ -12,18 +12,23 @@ SDK="$(xcrun --show-sdk-path)"
 TARGET="$(uname -m)-apple-macos13.0"
 BUILD="$(mktemp -d)/agvim Finder.app"
 APPEX="$BUILD/Contents/PlugIns/agvim-extension.appex"
+NOTIFY="$BUILD/Contents/Helpers/AgVim.app" # AgVim's notifications (Notify.swift)
 
 mkdir -p "$BUILD/Contents/MacOS" "$APPEX/Contents/MacOS"
 cp App-Info.plist "$BUILD/Contents/Info.plist"
 cp Extension-Info.plist "$APPEX/Contents/Info.plist"
-mkdir -p "$BUILD/Contents/Resources" "$APPEX/Contents/Resources"
+mkdir -p "$BUILD/Contents/Resources" "$APPEX/Contents/Resources" "$NOTIFY/Contents/MacOS" "$NOTIFY/Contents/Resources"
+cp Notify-Info.plist "$NOTIFY/Contents/Info.plist"
 cp AppIcon.icns "$BUILD/Contents/Resources/"
+cp AppIcon.icns "$NOTIFY/Contents/Resources/"
 cp AppIcon.icns menu-icon.png "$APPEX/Contents/Resources/"
 swiftc -O -target "$TARGET" -sdk "$SDK" -module-name main App.swift -o "$BUILD/Contents/MacOS/agvim-finder"
 swiftc -O -target "$TARGET" -sdk "$SDK" -parse-as-library -application-extension \
   -module-name agvim_extension Extension.swift \
   -Xlinker -e -Xlinker _NSExtensionMain \
   -o "$APPEX/Contents/MacOS/agvim-extension"
+swiftc -O -target "$TARGET" -sdk "$SDK" -module-name main Notify.swift -o "$NOTIFY/Contents/MacOS/agvim-notify"
+codesign --force --sign - "$NOTIFY"
 codesign --force --sign - --entitlements Extension.entitlements "$APPEX"
 codesign --force --sign - "$BUILD"
 

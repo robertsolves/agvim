@@ -73,7 +73,7 @@ case "$1" in
     for n in {0..15}; do
       hex="$(srv "$2" show-options -gqv "@c$n")"
       key="$keys[$((n + 1))]"
-      items+=("#[fg=${hex:-default}]●#[default] ${names[$((n + 1))]}" "$key" "run-shell -b '~/.local/bin/agvim _colours set $2 $4 $n'")
+      items+=("#[fg=${hex:-default}]●#[default] ${names[$((n + 1))]}" "$key" "run-shell -b '~/.local/bin/agvim _colours set $2 $4 $n >/dev/null 2>&1; true'")
     done
     srv "$2" display-menu -O -M -c "$3" -T "#[align=centre]Colour" -x M -y M "${items[@]}"
     ;;

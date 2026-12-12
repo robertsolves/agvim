@@ -2,7 +2,7 @@
 
 ## Open it
 
-Click the AgVim icon on your Desktop. It opens AgVim in kitty, set up with its font and colours for those windows only; your own kitty settings stay as they are, apart from one line that gives AgVim its ⌘ keys in any kitty window showing it (they do nothing in your other kitty windows; `./uninstall.sh` takes the line out). To use another terminal: `agvim terminal iTerm`.
+Click the AgVim icon on your Desktop. It opens AgVim in kitty, set up with its font and colours for those windows only; your own kitty settings stay as they are, apart from one line that gives AgVim its ⌘ keys in any kitty window showing it (they do nothing in your other kitty windows; `./uninstall.sh` takes the line out). These windows run as a copy of kitty named AgVim, so the Dock, the menu bar and Cmd-Tab show AgVim and its icon, while your own kitty stays kitty. To use another terminal: `agvim terminal iTerm`.
 
 Or type `agvim` in any terminal. It asks what you want to do.
 
@@ -26,7 +26,7 @@ After a stop, other programs, such as a dev server, come back as a shell, so sta
 
 **Working with agents**:
 
-- **A dot that shows what each tab is doing.** Green while its agent or command is working, amber when the agent is waiting for your answer, blue when it has finished, grey otherwise; its project at the top shows the busiest of its tabs. Amber stays until you answer, and blue until the agent starts again (for a command, until you look at its tab). When an agent needs you or finishes and AgVim isn't the window in front, you get a notification too. Claude says exactly when (its hooks, set up for you); other agents are read from what their screen does, and Codex and others that ring the terminal bell when they finish show it straight away.
+- **A dot that shows what each tab is doing.** Green while its agent or command is working, amber when the agent is waiting for your answer, blue when it has finished, grey otherwise; its project at the top shows the busiest of its tabs. Amber stays until you answer, and blue until the agent starts again (for a command, until you look at its tab). When an agent needs you or finishes and AgVim isn't the window in front, you get a notification too, from AgVim with its icon; clicking it brings AgVim to the front. Claude says exactly when (its hooks, set up for you); other agents are read from what their screen does, and Codex and others that ring the terminal bell when they finish show it straight away.
 - **Worktrees: a branch in a folder of its own.** The row under the projects lists `main` and each worktree of the project you're looking at. `+ Worktree` (or Alt-Shift-B, or `agvim worktree <name>`) makes a new branch in its own folder, with its own tabs, and can start an agent there, so several agents can work at once without touching each other's files. Click one to show its tabs; in a worktree they start with its branch (`⎇ fix-login │`), so you can tell them from main's. **Merge** shows what changed and merges it into the branch it came from, squashes it into one commit, or pushes it and opens a pull request. If the two changed the same lines, it offers to ask the worktree's agent to sort that out. The icon closes it, asking first if work would be lost. The folders are kept in `~/.local/share/agvim/worktrees`, outside your repo; files listed in a `.worktreeinclude` file (such as `.env`) are copied in. Alt-g in a worktree shows everything since it branched off.
 - **Send things to an agent.** In Neovim, `Space a>` puts the selection, or the change or line under the cursor, into the prompt of the agent you used last, with the file and line numbers, and shows its tab, unsent; `Space ae` sends the errors on that line. From a shell, `make test 2>&1 | agvim send` does the same with any output. It works for every agent.
 - **Every running agent.** Prefix a (Ctrl-Space then a), or `agvim agents --running`, lists the agents running in every project and worktree, what they're doing and how many files they changed. Enter goes there.
@@ -122,7 +122,7 @@ The project picker also lists folders under `~/Projects`, `~/Developer`, `~/code
 
 ## Updates
 
-AgVim checks for a new release each time it opens, and updates itself before it starts. It waits a few seconds at most, so being offline only means opening the version you have. It follows releases, not the latest commits, and leaves a clone with your own changes alone. `agvim update` does the same on demand and also updates your tools. `agvim autoupdate off` turns the automatic check off.
+AgVim checks for a new release each time it opens, and updates itself before it starts. It waits a few seconds at most, so being offline only means opening the version you have. It follows releases, not the latest commits, and leaves a clone with your own changes alone. While AgVim is open, it looks for a new release every six hours and tells you with a notification, once for each. `agvim update` does the same on demand and also updates your tools. `agvim autoupdate off` turns the automatic check off.
 
 ## Uninstall
 

@@ -8,6 +8,8 @@
 #
 #   auto-update            at launch
 #   auto-update --clone    only make this folder a clone (for agvim update)
+#   auto-update --check    while AgVim is open (lib/projects): a notification when a
+#                          release this clone could move to is out, once for each
 repo="${0:A:h:h}"
 g() { git -C "$repo" "$@"; }
 url="${AGVIM_URL:-https://github.com/robertsolves/agvim.git}"
@@ -41,6 +43,19 @@ install() {
   g checkout -- nvim/lazy-lock.json 2>/dev/null
 }
 if [ "$1" = --clone ]; then clone; exit; fi
+if [ "$1" = --check ]; then
+  exec >/dev/null 2>&1
+  [ ! -f ~/.config/agvim/auto-update-off ] || exit 0
+  [ "$(g rev-parse --abbrev-ref HEAD 2>/dev/null)" = main ] || exit 0
+  perl -e 'alarm 10; exec @ARGV' git -C "$repo" fetch -q origin --tags || exit 0
+  latest="$(newest)"
+  [ -n "$latest" ] && ! g merge-base --is-ancestor "$latest" HEAD && g merge-base --is-ancestor HEAD "$latest" || exit 0
+  told=~/.config/agvim/update-told
+  [ -f "$told" ] && [ "$(<"$told")" = "$latest" ] && exit 0
+  mkdir -p "${told:h}" && print -r -- "$latest" >"$told"
+  "$repo/lib/notify" "AgVim $latest is out: Update in the AgVim menu, or agvim update."
+  exit 0
+fi
 
 [ ! -f ~/.config/agvim/auto-update-off ] || exit 1
 clone || exit 1

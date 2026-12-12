@@ -82,6 +82,10 @@ end
 
 -- An empty box: you type the new name, not edit the old one. Empty keeps it.
 function M.rename()
+  if not vim.env.TMUX then
+    vim.notify("Renaming tabs needs tmux: open it with agvim.", vim.log.levels.WARN)
+    return
+  end
   local old = vim.trim(vim.fn.system { "tmux", "display-message", "-p", "#{window_name}" })
   vim.ui.input({ prompt = "Rename " .. old .. ": " }, function(name)
     if name and name ~= "" then

@@ -10,6 +10,9 @@
 # Used by tmux.conf (Alt-t, the + Shell and x on the tab line, prefix c) and
 # Neovim's Space tn, as `agvim _tab`. Session defaults to the one you're in.
 
+# Never talk to the projects bar by mistake when called with its TMUX set.
+[[ "$TMUX" == */projects,* ]] && unset TMUX
+
 new() {
   local s="$1" n=1
   if [ -z "$s" ]; then
@@ -25,46 +28,60 @@ new() {
   [ -z "$dir" ] || tmux set-option -w -t "$s:" @folder "$dir"
 }
 
-# Every process started in the panes of tmux targets $@ (a window @id, or a session
-# =name), found while they're still there. Some ignore tmux's hang-up or leave the
-# tab's terminal (nohup, an agent's helpers) and would go on running unseen: they're
-# in the panes' process trees, or, once their parent has gone, still have the pane in
-# their environment (TMUX_PANE, with this server in TMUX).
-procs_of() {
-  local t rows=() roots=() ids=() server
-  for t in "$@"; do
-    if [[ "$t" == "="* ]]; then rows+=(${(f)"$(tmux list-panes -s -t "$t" -F '#{pane_pid} #{pane_id}' 2>/dev/null)"})
-    else rows+=(${(f)"$(tmux list-panes -t "$t" -F '#{pane_pid} #{pane_id}' 2>/dev/null)"}); fi
-  done
-  (( $#rows )) || return 0
-  roots=(${rows%% *})
-  ids=(${rows##* })
-  server="$(tmux display -p '#{socket_path},#{pid}' 2>/dev/null)"
-  ps -A -o pid=,ppid= | awk -v roots="${roots[*]}" '
+# Every process descended from root pids $@, plus any process still carrying
+# TMUX=$server, and one of $ids in its environment.
+descendants_of() {
+  local roots="$1" server="$2" ids="$3"
+  [ -z "$roots" ] || ps -A -o pid=,ppid= | awk -v roots="$roots" '
     BEGIN { n = split(roots, r, " "); for (i = 1; i <= n; i++) mine[r[i]] = 1 }
     { up[$1] = $2; pids[NR] = $1 }
     END {
       do { more = 0; for (i = 1; i <= NR; i++) { p = pids[i]; if (!(p in mine) && (up[p] in mine)) { mine[p] = 1; more = 1 } } } while (more)
       for (p in mine) print p
     }'
-  [ -n "$server" ] || return 0
-  ps -Eww -A -o pid=,command= 2>/dev/null | awk -v srv=" TMUX=$server," -v ids=" ${ids[*]} " '
+  [ -n "$server" ] && [ -n "$ids" ] || return 0
+  ps -Eww -A -o pid=,command= 2>/dev/null | awk -v srv=" TMUX=$server," -v ids=" $ids " '
     index($0, srv) && match($0, / TMUX_PANE=%[0-9]+/) && index(ids, " " substr($0, RSTART + 11, RLENGTH - 11) " ") { print $1 }'
 }
 
 # Closes tmux targets $@ and stops all they started: tmux's hang-up first, which most
 # programs end on; what's left a moment later is asked to stop, then made to.
 finish() {
-  local pids=(${(u)${(f)"$(procs_of "$@")"}}) t
-  pids=(${pids:#$$}) # this script: it may run in one of them, and ends anyway
+  trap '' HUP # closing from a shell inside this tab/project must still finish stopping it
+  local t rows=() roots=() ids=() server pids=()
+  for t in "$@"; do
+    if [[ "$t" == "="* ]]; then rows+=(${(f)"$(tmux list-panes -s -t "$t" -F '#{pane_pid} #{pane_id}' 2>/dev/null)"})
+    else rows+=(${(f)"$(tmux list-panes -t "$t" -F '#{pane_pid} #{pane_id}' 2>/dev/null)"}); fi
+  done
+  if (( $#rows )); then
+    roots=(${rows%% *})
+    ids=(${rows##* })
+    server="$(tmux display -p '#{socket_path},#{pid}' 2>/dev/null)"
+    pids=(${(u)${(f)"$(descendants_of "${roots[*]}" "$server" "${ids[*]}")"}})
+    pids=(${pids:#$$}) # this script: it may run in one of them, and ends anyway
+  fi
   for t in "$@"; do
     if [[ "$t" == "="* ]]; then tmux kill-session -t "$t" 2>/dev/null; else tmux kill-window -t "$t" 2>/dev/null; fi
   done
   (( $#pids )) || return 0
-  # Apart from the tab, so its hang-up doesn't end this too.
+  # Apart from the tab, so its hang-up doesn't end this too. Unset TMUX/TMUX_PANE
+  # so this subshell never matches its own env scan, and re-walk children before
+  # TERM and KILL in case a shell or supervisor spawned anything on HUP.
   ( trap '' HUP
-    sleep 2; kill -TERM $pids 2>/dev/null
-    sleep 3; kill -KILL $pids 2>/dev/null ) </dev/null >/dev/null 2>&1 &!
+    unset TMUX TMUX_PANE
+    zmodload zsh/system 2>/dev/null
+    local me="${sysparams[pid]:-$$}"
+    sleep 1
+    local all=(${(u)${(f)"$(descendants_of "${pids[*]}" "$server" "${ids[*]}")"}})
+    all=(${all:#$$})
+    all=(${all:#$me})
+    (( $#all )) && kill -TERM $all 2>/dev/null
+    sleep 2
+    all=(${(u)${(f)"$(descendants_of "${all[*]} ${pids[*]}" "$server" "${ids[*]}")"}})
+    all=(${all:#$$})
+    all=(${all:#$me})
+    (( $#all )) && kill -KILL $all 2>/dev/null
+  ) </dev/null >/dev/null 2>&1 &!
 }
 
 close() {

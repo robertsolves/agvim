@@ -4,10 +4,12 @@
 # and gets macos/kitty.conf for these windows. Without kitty: the one you last ran
 # agvim in, else the first installed below, with Terminal last since it may not draw
 # Neovim's icons and colours well. --which only says which one. Used by the AgVim
-# app and Finder's menu.
+# app and Finder's menu. kitty runs as a copy of itself called AgVim (branded), so
+# the Dock, the menu bar and Cmd-Tab show AgVim and its icon.
 
 script="${1:A}"
 config=~/.config/agvim
+repo="${0:A:h:h}"
 
 installed() {
   local name
@@ -24,19 +26,55 @@ app=""
 [ -d "$app" ] || app="$(installed)"
 if [ "${app:t}" != kitty.app ] && [ ! -f "$config/terminal" ] && [ -f "$config/last-terminal" ]; then
   last="$(<"$config/last-terminal")"
-  [ "${last:t}" = Terminal.app ] || [ ! -d "$last" ] || app="$last"
+  [ "${last:t}" = Terminal.app ] || [ "$last" = "$config/AgVim.app" ] || [ ! -d "$last" ] || app="$last"
 fi
 if [ "$1" = --which ]; then
   print -r -- "$app"
   exit 0
 fi
 
+# ~/.config/agvim/AgVim.app: kitty.app renamed, with AgVim's icon and id, and without
+# the file types, links and services that would list it in every Open With menu. An
+# APFS clone, so it takes no space. Made again when kitty changes, unless it's
+# running. Prints its path, or fails, and kitty runs as itself.
+branded() {
+  local kitty="$1" own="$config/AgVim.app" icon="$repo/macos/finder/AppIcon.icns"
+  local made_from plist tmp="$config/.AgVim.app.$$"
+  made_from="$kitty $(plutil -extract CFBundleVersion raw "$kitty/Contents/Info.plist" 2>/dev/null)"
+  if [ "$(plutil -extract AgVimMadeFrom raw "$own/Contents/Info.plist" 2>/dev/null)" = "$made_from" ] &&
+    cmp -s "$icon" "$own/Contents/Resources/AgVim.icns" || pgrep -qf "$own/Contents/MacOS/"; then
+    [ -d "$own" ] && print -r -- "$own"
+    return
+  fi
+  mkdir -p "$config"
+  rm -rf "$tmp"
+  plist="$tmp/Contents/Info.plist"
+  if { cp -cR "$kitty" "$tmp" 2>/dev/null || { rm -rf "$tmp" && cp -R "$kitty" "$tmp"; }; } &&
+    cp "$icon" "$tmp/Contents/Resources/AgVim.icns" 2>/dev/null &&
+    plutil -replace CFBundleName -string AgVim "$plist" &&
+    plutil -replace CFBundleDisplayName -string AgVim "$plist" &&
+    plutil -replace CFBundleIdentifier -string io.github.robertsolves.agvim.kitty "$plist" &&
+    plutil -replace CFBundleIconFile -string AgVim.icns "$plist" &&
+    plutil -replace AgVimMadeFrom -string "$made_from" "$plist" &&
+    for key in CFBundleDocumentTypes CFBundleURLTypes NSServices; do plutil -remove "$key" "$plist" 2>/dev/null; true; done &&
+    { xattr -cr "$tmp" 2>/dev/null; true; } &&
+    codesign --force --sign - "$tmp" >/dev/null 2>&1; then
+    rm -rf "$own" && mv "$tmp" "$own" || { rm -rf "$tmp"; return 1; }
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$own" >/dev/null 2>&1
+    print -r -- "$own"
+  else
+    rm -rf "$tmp"
+    return 1
+  fi
+}
+
 font="JetBrainsMono Nerd Font"
 case "${app:t}" in
   kitty.app)
     configs=()
     [ -f ~/.config/kitty/kitty.conf ] && configs+=(--config ~/.config/kitty/kitty.conf)
-    configs+=(--config "${0:A:h:h}/macos/kitty.conf")
+    configs+=(--config "$repo/macos/kitty.conf")
+    own="$(branded "$app")" && app="$own"
     open -n -a "$app" --args "${configs[@]}" /bin/zsh "$script"
     ;;
   Ghostty.app) open -n -a "$app" --args "--font-family=$font" --macos-option-as-alt=left -e /bin/zsh "$script" ;;

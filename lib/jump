@@ -109,8 +109,11 @@ case "$1" in
     esac
     ;;
   rename-project)
+    if [ $# -ge 3 ]; then
+      p="$(bar display -p -t "$2" '#{window_name}')"
+    fi
     new="$(bar show -gv @rename-to)"
-    [ -n "$new" ] && [ "$new" != "$p" ] || exit 0
+    [ -n "$p" ] && [ -n "$new" ] && [ "$new" != "$p" ] || exit 0
     why="$("$lib/project" rename "$p" "$new" 2>&1)" || bar display -c "$client" "${${why#agvim: }//\#/##}"
     ;;
   rename-tab)

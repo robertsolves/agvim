@@ -118,8 +118,18 @@ x=$(bottom | col renamed); o send-keys -t o -l $'\e[<'"2;$x;30M"$'\e[<'"2;$x;30m
 m=$(screen); print -r -- "tab menu: rename $(print -r -- "$m" | grep -c Rename) colour $(print -r -- "$m" | grep -c Colour) move $(print -r -- "$m" | grep -c Move) close $(print -r -- "$m" | grep -c 'Close')"
 keys Escape; sleep .3
 x=$(( $(screen | sed -n 1p | col "Apple") + 1 )); o send-keys -t o -l $'\e[<'"2;$x;1M"$'\e[<'"2;$x;1m"; sleep .5
-m=$(screen); print -r -- "project menu: colour $(print -r -- "$m" | grep -c Colour) move $(print -r -- "$m" | grep -c Move) close $(print -r -- "$m" | grep -c 'Close')"
+m=$(screen); print -r -- "project menu: rename $(print -r -- "$m" | grep -c Rename) colour $(print -r -- "$m" | grep -c Colour) move $(print -r -- "$m" | grep -c Move) close $(print -r -- "$m" | grep -c 'Close')"
 keys Escape; sleep .3
+
+echo "--- rename top shell"
+av shell >/dev/null 2>&1; upto 20 "b list-windows -t '=projects' -F '#W' | grep -qx 'Shell 1'"; sleep 1
+x=$(( $(screen | sed -n 1p | col "Shell 1") + 1 )); o send-keys -t o -l $'\e[<'"2;$x;1M"$'\e[<'"2;$x;1m"; sleep .5
+keys r; sleep .3; keys -l Scratch; keys Enter; sleep 1.5
+echo "shell right-click renamed: $(b list-windows -t '=projects' -F '#W' | grep -cx Scratch) subrow: $(screen | sed -n 3p | grep -c Scratch) console: $(tmux show-options -qv -t '=Scratch:' @console)"
+tmux send-keys -t '=Scratch:' 'agvim rename Notes' Enter; upto 20 "b list-windows -t '=projects' -F '#W' | grep -qx Notes"; sleep .5
+echo "shell cli renamed: $(b list-windows -t '=projects' -F '#W' | grep -cx Notes) session: $(tmux has-session -t '=Notes' 2>/dev/null && echo 1)"
+tmux send-keys -t '=Notes:' 'exit' Enter; upto 20 "! b list-windows -t '=projects' -F '#W' | grep -qx Notes"
+echo "renamed shell gone on exit: $(b list-windows -t '=projects' -F '#W' | grep -cx Notes)"
 modes
 
 o kill-server; b kill-server; tmux kill-server # by socket file, see above
