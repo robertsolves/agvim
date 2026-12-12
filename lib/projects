@@ -104,9 +104,9 @@ case "$1" in
     fi
     autosave
     "$repo/lib/attention" watch </dev/null >/dev/null 2>&1 &!
-    # The worktree row under each project's name, which only a worktree event draws.
+    # The worktree row under each project's name, synced with git worktree list.
     for s in ${(f)"$(bar list-windows -t '=projects' -F '#{window_name}' 2>/dev/null)"}; do
-      "$repo/lib/worktree" render "$s" >/dev/null 2>&1
+      "$repo/lib/worktree" sync "$s" --render >/dev/null 2>&1
     done
     exec env -u TMUX tmux -L projects attach -t '=projects'
     ;;
@@ -127,7 +127,7 @@ case "$1" in
         sleep 5 # long enough to read why
         exit 1
       fi
-      "$repo/lib/worktree" render "$name" >/dev/null 2>&1
+      "$repo/lib/worktree" sync "$name" --render >/dev/null 2>&1
       # Detaching the project's tmux (prefix d) would end this tab and drop the
       # project from the bar while it keeps running, so it attaches again. By id:
       # a renamed project is still the same session.

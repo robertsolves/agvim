@@ -126,4 +126,36 @@ print SECRET=2 > $d/.env
 echo "edited: $(agvim _worktree stat $d main)"
 echo "stat by session: $(agvim _worktree stat A A-wt-envy)"
 agvim worktree close envy -p A </dev/null >/dev/null 2>&1; echo "close without asking: rc=$? env kept: $(cat $d/.env 2>/dev/null)"
+
+echo "--- external worktrees discovered automatically"
+mkdir -p ~/ext-agent
+git -C ~/code/a worktree add -q -b agent-feat ~/ext-agent/claude-wt main
+git -C ~/code/a worktree add -q --detach ~/ext-agent/codex-wt/a main
+upto 20 "screen | sed -n 3p | grep -q 'agent-feat' && screen | sed -n 3p | grep -q 'codex-wt'"
+echo "ext branch shown: $(screen | sed -n 3p | grep -c 'agent-feat')"
+echo "ext detached shown: $(screen | sed -n 3p | grep -c 'codex-wt')"
+echo "ext lazy (not started): $(tmux has-session -t '=A-wt-agent-feat' 2>/dev/null && echo 1 || echo 0)"
+echo "ext tagged: $(awk -F'\t' '$2 == "agent-feat" { print $6 }' $repo/saved-projects/.worktrees/A)"
+# Stepping back from main wraps to the last worktree (the detached external one) and opens its session.
+agvim _worktree click "" A w0; sleep .5
+agvim _worktree step A -1; sleep 1.5
+echo "stepped to detached: $(tmux list-clients -F '#{client_tty} #{session_name}' | awk -v t="$(b display -p -t '=projects:=A' '#{pane_tty}')" '$1 == t { print $2 }')"
+# Removing the external worktree externally drops it from the row and returns to main.
+git -C ~/code/a worktree remove --force ~/ext-agent/codex-wt/a
+upto 20 "! screen | sed -n 3p | grep -q 'codex-wt'"
+echo "ext removed gone: $(screen | sed -n 3p | grep -c 'codex-wt')"
+echo "returned to main: $(tmux list-clients -F '#{client_tty} #{session_name}' | awk -v t="$(b display -p -t '=projects:=A' '#{pane_tty}')" '$1 == t { print $2 }')"
+git -C ~/code/a worktree remove --force ~/ext-agent/claude-wt
+upto 20 "! screen | sed -n 3p | grep -q 'agent-feat'"
+echo "ext branch gone: $(screen | sed -n 3p | grep -c 'agent-feat')"
+# Many worktrees overflow: < / > markers appear and stepping scrolls active one into view.
+for i in 1 2 3 4 5 6; do
+  git -C ~/code/a worktree add -q -b "long-agent-branch-name-0$i" ~/ext-agent/wt-$i main
+done
+agvim _worktree sync A --render; sleep .5
+echo "overflow right marker: $(screen | sed -n 3p | grep -c ' > ')"
+agvim _worktree step A -1; sleep 1
+echo "scrolled to last: $(screen | sed -n 3p | grep -c 'long-agent-branch-name-06') left marker: $(screen | sed -n 3p | grep -c ' < ')"
+for i in 1 2 3 4 5 6; do git -C ~/code/a worktree remove --force ~/ext-agent/wt-$i; done
+agvim _worktree sync A --render
 o kill-server 2>/dev/null; b kill-server 2>/dev/null; tmux kill-server 2>/dev/null

@@ -23,6 +23,8 @@ unset TMUX
 here="${0:A:h}" # a function's own $0 is its name, so this is set out here
 bar() { command tmux -L projects "$@"; }
 zmodload zsh/datetime
+zmodload -F zsh/stat b:zstat
+store="${here:h}/saved-projects"
 
 # A tab's state, and when it was set: watch_tick only takes output after that as work.
 put() { # window, state
@@ -233,6 +235,57 @@ redraw_lazygit() { # window_id
   (( $#pids )) && kill -WINCH $pids 2>/dev/null
 }
 
+# Watches each open project's git worktrees directory with zero forks in steady state.
+# Whenever any coding agent (or git directly) adds, removes or switches a worktree, or
+# deletes its folder, syncs the worktree row and refreshes the bar immediately.
+typeset -A wt_proj_mtime wt_commons wt_sig
+watch_worktrees() {
+  local p d c f gd sig changed=""
+  local -a st=() commons=()
+  for p in ${(f)"$(bar list-windows -t '=projects' -F '#{window_name}' 2>/dev/null)"}; do
+    [ -f "$store/$p" ] || continue
+    zstat -A st +mtime -- "$store/$p" 2>/dev/null || continue
+    if [ "$st[1]" != "$wt_proj_mtime[$p]" ]; then
+      commons=()
+      typeset -A seen_c=()
+      while IFS= read -r d || [ -n "$d" ]; do
+        [ -n "$d" ] && [ -d "$d" ] || continue
+        c="$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || continue
+        [ -z "$seen_c[$c]" ] || continue
+        seen_c[$c]=1
+        commons+=("$c")
+      done <"$store/$p"
+      wt_commons[$p]="${(F)commons}"
+      wt_proj_mtime[$p]="$st[1]"
+    fi
+    [ -n "$wt_commons[$p]" ] || continue
+    sig=""
+    for c in ${(f)wt_commons[$p]}; do
+      zstat -A st +mtime -- "$c/HEAD" 2>/dev/null && sig+="H$st[1]"
+      if [ -d "$c/worktrees" ]; then
+        zstat -A st +mtime -- "$c/worktrees" 2>/dev/null && sig+="|W$st[1]"
+        for f in "$c"/worktrees/*(N/); do
+          sig+="|${f:t}"
+          zstat -A st +mtime -- "$f/HEAD" 2>/dev/null && sig+=":$st[1]"
+          if [ -r "$f/gitdir" ]; then
+            IFS= read -r gd <"$f/gitdir"
+            [ -d "${gd:h}" ] && sig+=":1" || sig+=":0"
+          fi
+        done
+      fi
+    done
+    if [ "$sig" != "$wt_sig[$p]" ]; then
+      wt_sig[$p]="$sig"
+      "$here/worktree" sync "$p" --render
+      changed=1
+    fi
+  done
+  if [ -n "$changed" ]; then
+    local bc
+    for bc in ${(f)"$(bar list-clients -F '#{client_name}' 2>/dev/null)"}; do bar refresh-client -S -t "$bc"; done
+  fi
+}
+
 case "$1" in
   set)
     [ -n "$TMUX_PANE" ] || exit 0
@@ -304,8 +357,11 @@ case "$1" in
     bar set -g @watch "$$"
     agents=(${(f)"$(grep -v '^#' "$here/agents.tsv" | cut -f2)"})
     # Every second while a window shows the bar; every five when none does.
+    wt_tick=0
     while bar has-session -t '=projects' 2>/dev/null; do
       watch_tick
+      if (( wt_tick % 2 == 0 )); then watch_worktrees; fi
+      wt_tick=$((wt_tick + 1))
       if [ -n "$flags" ]; then sleep 1; else sleep 5; fi
     done
     ;;

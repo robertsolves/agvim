@@ -5,9 +5,9 @@
 #
 #   jump first <tab|project|worktree> <digit> <client>   the first digit (client: of your tmux)
 #   jump go <tab|project|worktree> <number> <client>     go there
-#   jump area [row] <client>                             numbers go to that row (tab,
-#                                                        worktree, project), else the next:
-#                                                        tabs, worktrees, projects (@area)
+#   jump step <area|tab|project|worktree> <-1|1> <client> previous / next on that row
+#   jump area [row|up|down] <client>                     numbers and arrows go to that row
+#                                                        (tab, worktree, project), else up/next
 #   jump wt <left|right|close|rename> <client>           the worktree shown, double-clicked
 #                                                        (client: of the bar)
 #   jump rename-project <client>                         the project shown, to @rename-to
@@ -23,7 +23,7 @@ bar() { command tmux -L projects "$@"; }
 
 client="${@[-1]}"
 case "$1" in
-  first | go)
+  first | go | step)
     # A key of your tmux: the session that client shows, and its project. (Not
     # display -c: its formats come from the latest session, not the client's.)
     here="$(tmux list-clients -F '#{client_name}	#{session_name}' | awk -F'\t' -v c="$client" '$1 == c { print $2 }')"
@@ -74,13 +74,39 @@ case "$1" in
     go "$2" "$3"
     ;;
   go) go "$2" "$3" ;;
+  step)
+    level="$2" by="$3"
+    if [ "$level" = area ]; then
+      level="$(tmux show -gv @area 2>/dev/null)"
+      [ -n "$level" ] || level=tab
+    fi
+    case "$level" in
+      tab)
+        if [ "$by" -lt 0 ]; then tmux previous-window -t "=$here:"; else tmux next-window -t "=$here:"; fi
+        ;;
+      worktree)
+        "$lib/worktree" step "$p" "$by"
+        ;;
+      project)
+        if [ "$by" -lt 0 ]; then bar previous-window -t '=projects:'; else bar next-window -t '=projects:'; fi
+        ;;
+    esac
+    ;;
   area)
     # Both tmuxes keep it, each lighting the numbers on its rows (tmux.conf @tab-num,
     # projects.conf @bar-num, lib/worktree render), and draw their bars again now.
+    cur="$(tmux show -gv @area 2>/dev/null)"
     case "$2" in
       tab | worktree | project) next="$2" ;;
-      *)
-        case "$(tmux show -gv @area 2>/dev/null)" in
+      down)
+        case "$cur" in
+          project) next=worktree ;;
+          worktree) next=tab ;;
+          *) next=project ;;
+        esac
+        ;;
+      *) # up or next (Cmd-0): bottom tabs -> middle worktrees -> top projects -> tabs
+        case "$cur" in
           worktree) next=project ;;
           project) next=tab ;;
           *) next=worktree ;;

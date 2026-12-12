@@ -74,6 +74,32 @@ clk $(screen | sed -n 30p | col nvim) 30; echo "click a tab: $(tmux show -gv @ar
 modes
 echo "numbers: project $(screen | sed -n 1p | grep -c '2 ● A') worktree $(screen | sed -n 3p | grep -c '2 ● ⎇ fix')"
 
+echo "--- arrow cycling across all three rows"
+# Cmd-Left / Right (C-S-Left / Right) and Cmd-Up / Down (C-S-Up / Down).
+# Start on tabs (nvim = 1), step right -> 2, step left -> 1.
+raw 1b 5b 31 3b 36 43; sleep .5; echo "Cmd-Right tab: $(win)"
+raw 1b 5b 31 3b 36 44; sleep .5; echo "Cmd-Left tab: $(win)"
+# Cmd-Up lights worktrees; Cmd-Right steps main -> fix -> two -> main (wraps).
+raw 1b 5b 31 3b 36 41; sleep .5; echo "Cmd-Up area: $(tmux show -gv @area)"
+raw 1b 5b 31 3b 36 43; sleep 1.5; echo "Cmd-Right wt 1: $(shown)"
+raw 1b 5b 31 3b 36 43; sleep 1.5; echo "Cmd-Right wt 2: $(shown)"
+raw 1b 5b 31 3b 36 43; sleep 1.5; echo "Cmd-Right wt wrap: $(shown)"
+# Alt-. / Alt-, follow the lit row (worktrees here).
+raw 1b 2e; sleep 1.5; echo "Alt-. wt: $(shown)"
+raw 1b 2c; sleep 1.5; echo "Alt-, wt: $(shown)"
+# Cmd-Up lights projects; Cmd-Right steps A -> B -> agvim -> A.
+raw 1b 5b 31 3b 36 41; sleep .5; echo "Cmd-Up area 2: $(tmux show -gv @area)"
+raw 1b 5b 31 3b 36 43; sleep 1; echo "Cmd-Right proj: $(b display -p -t '=projects:' '#{window_name}')"
+raw 1b 5b 31 3b 36 44; sleep 1; echo "Cmd-Left proj: $(b display -p -t '=projects:' '#{window_name}')"
+# Cmd-Down returns to worktrees, then tabs.
+raw 1b 5b 31 3b 36 42; sleep .5; echo "Cmd-Down area: $(tmux show -gv @area)"
+raw 1b 5b 31 3b 36 42; sleep .5; echo "Cmd-Down area 2: $(tmux show -gv @area)"
+# Ctrl-Space Up + Right (repeatable!) and Ctrl-Space b Right / o Left.
+keys C-Space Up; sleep .3; keys Right; sleep 1.5; echo "prefix Up Right wt: $(shown)"
+keys C-Space Down; sleep .5
+keys C-Space b Left; sleep 1.5; echo "prefix b Left wt: $(shown)"
+modes
+
 echo "--- double-click a worktree"
 row3() { screen | sed -n 3p; }
 x=$(row3 | col fix)

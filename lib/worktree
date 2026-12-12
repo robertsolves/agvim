@@ -11,11 +11,12 @@
 #
 # A worktree's tmux session is "<project>-wt-<name>", marked with @parent, and is
 # saved and restored like a project's (lib/project). They're listed, one per line
-# (session, branch, folder, repo, base), in saved-projects/.worktrees/<project>.
-# Their folders are in ~/.local/share/agvim/worktrees/<repo>/<name>, outside the
-# repo, so its own tools never see a second copy.
+# (session, branch, folder, repo, base[, ext]), in saved-projects/.worktrees/<project>.
+# Worktrees AgVim makes live in ~/.local/share/agvim/worktrees/<repo>/<name>, outside
+# the repo; worktrees created by coding agents or git directly are discovered from
+# `git worktree list` (sync) and tagged ext.
 #
-# From the bar (tmux/projects.conf): new-here, merge-here, click, move, render.
+# From the bar (tmux/projects.conf): new-here, merge-here, click, move, step, sync, render.
 lib="${0:A:h}"
 store="${0:A:h:h}/saved-projects"
 home="${XDG_DATA_HOME:-$HOME/.local/share}/agvim/worktrees"
@@ -32,6 +33,21 @@ list_file() { print -r -- "$store/.worktrees/$1"; }
 rows() { [ -f "$(list_file "$1")" ] && cat "$(list_file "$1")"; }
 row_of() { rows "$1" | awk -F'\t' -v s="$2" '$1 == s'; }
 field() { print -r -- "$1" | cut -f"$2"; }
+is_branch() { git -C "$1" show-ref -q --verify "refs/heads/$2" 2>/dev/null; }
+
+lock_dir() { print -r -- "$store/.worktrees/.lock-$(clean "$1")"; }
+acquire_lock() {
+  local l="$(lock_dir "$1")" i=0
+  mkdir -p "$store/.worktrees"
+  local stale=($l(N/mm+1))
+  [ "${#stale}" -eq 0 ] || rmdir "$l" 2>/dev/null
+  while ! mkdir "$l" 2>/dev/null; do
+    i=$((i + 1))
+    [ "$i" -ge 30 ] && return 1
+    sleep 0.1
+  done
+}
+release_lock() { rmdir "$(lock_dir "$1")" 2>/dev/null; }
 
 # The project a session belongs to: itself, or its @parent.
 project_of() {
@@ -82,6 +98,8 @@ dot_of() {
 }
 
 # The row under the projects bar for project $1 (@wt and @wt-right on its tab).
+# When there are too many worktrees to fit, slides a window around the active one
+# with clickable < and > markers, like tmux's status-format lists on the other rows.
 render() {
   local p="$1" win shown out="" n=0 line s branch dir repo base dot
   win="$(bar list-windows -t '=projects' -F '#{window_id}	#{window_name}' 2>/dev/null | awk -F'\t' -v n="$p" '$2 == n { print $1 }')"
@@ -97,6 +115,8 @@ render() {
     return 0
   fi
   main_branch="$(git -C "$main_dir" symbolic-ref --short -q HEAD || print main)"
+  local -a rendered=() widths=()
+  local active_idx=1 right="" right_w=0
   item() { # range, label, dot, closable, active
     local style="#[fg=#b4b9c0]" x="" ed=""
     [ "$5" = 1 ] && style="#[bg=#34363b,fg=#e6e8eb,bold]"
@@ -107,26 +127,208 @@ render() {
     # while numbers go to worktrees (@area); then its own background again.
     local num=$((${1#w} + 1)) bg="#202226"
     [ "$5" = 1 ] && bg="#34363b"
-    num="#{?#{==:#{@area},worktree},#[fg=#141416]#[bg=#e6e8eb]$num#[bg=$bg],#[fg=#7f858e]$num}"
-    out+="#[range=user|$1]$style  $num $3${style}${2//\#/##}$ed #[norange]${x}#[bg=#202226,fg=#b4b9c0,nobold]"
+    local num_fmt="#{?#{==:#{@area},worktree},#[fg=#141416]#[bg=#e6e8eb]$num#[bg=$bg],#[fg=#7f858e]$num}"
+    rendered+=("#[range=user|$1]$style  $num_fmt $3${style}${2//\#/##}$ed #[norange]${x}#[bg=#202226,fg=#b4b9c0,nobold]")
+    # Visible cells: "  " + digits + " ● " + label + " " + optional " 󰅖 " (3).
+    local w=$((6 + ${#num} + ${#2}))
+    [ "$4" = 1 ] && w=$((w + 3))
+    widths+=("$w")
   }
   item w0 "$main_branch" "$(dot_of "$p")" 0 "$([ "$shown" = "$p" ] && print 1)"
-  local right=""
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     n=$((n + 1))
     s="$(field "$line" 1)"; branch="$(field "$line" 2)"; dir="$(field "$line" 3)"; base="$(field "$line" 5)"
     dot="$(dot_of "$s")"
-    item "w$n" "⎇ $branch" "$dot" 1 "$([ "$shown" = "$s" ] && print 1)"
+    local is_active=""
     if [ "$shown" = "$s" ]; then
+      is_active=1
+      active_idx=$((n + 1))
       # Pass sanitized project and session names, not raw dir/base: a branch with )
       # or # would break tmux's #(...) format.
       right="#[fg=#7f858e]#(~/.local/bin/agvim _worktree stat ${(q)p} ${(q)s}) #[range=user|wtmerge]#[fg=#2c2e33]#[bg=#2c2e33,fg=#e6e8eb] Merge #[bg=#202226,fg=#2c2e33]#[norange] "
+      right_w=$((${#base} + 36))
     fi
+    item "w$n" "⎇ $branch" "$dot" 1 "$is_active"
   done < <(rows "$p")
+  local count=${#rendered} total=0 i
+  for i in {1..$count}; do total=$((total + widths[i])); done
+  local cw
+  cw="$(bar list-clients -F '#{client_width}' 2>/dev/null | head -1)"
+  [[ "$cw" == <-> ]] && [ "$cw" -gt 0 ] || cw=200
+  local avail=$((cw - 13 - right_w)) # 13 cells for " + Worktree "
+  [ "$avail" -lt 20 ] && avail=20
+  if [ "$total" -le "$avail" ]; then
+    for i in {1..$count}; do out+="$rendered[$i]"; done
+  else
+    local lo=$active_idx hi=$active_idx used=$widths[$active_idx] grew need
+    while true; do
+      grew=""
+      if [ "$hi" -lt "$count" ]; then
+        need=$((widths[hi + 1] + (lo > 1 ? 3 : 0) + (hi + 1 < count ? 3 : 0)))
+        if [ $((used + need)) -le "$avail" ]; then
+          hi=$((hi + 1)); used=$((used + widths[hi])); grew=1
+        fi
+      fi
+      if [ "$lo" -gt 1 ]; then
+        need=$((widths[lo - 1] + (lo - 1 > 1 ? 3 : 0) + (hi < count ? 3 : 0)))
+        if [ $((used + need)) -le "$avail" ]; then
+          lo=$((lo - 1)); used=$((used + widths[lo])); grew=1
+        fi
+      fi
+      [ -n "$grew" ] || break
+    done
+    [ "$lo" -gt 1 ] && out+="#[range=user|wtprev]#[fg=#7f858e] < #[norange]"
+    for i in {$lo..$hi}; do out+="$rendered[$i]"; done
+    [ "$hi" -lt "$count" ] && out+="#[range=user|wtnext]#[fg=#7f858e] > #[norange]"
+  fi
   out+=" #[range=user|wtnew]#[fg=#2c2e33]#[bg=#2c2e33,fg=#e6e8eb] + Worktree #[bg=#202226,fg=#2c2e33]#[norange]"
   bar set-option -w -t "$win" @wt "$out"
   if [ -n "$right" ]; then bar set-option -w -t "$win" @wt-right "$right"; else bar set-option -wu -t "$win" @wt-right; fi
+}
+
+# Reconciles saved-projects/.worktrees/<project> with `git worktree list` across every
+# git repo in the project. Any worktree created by a coding agent (Claude, Codex,
+# Antigravity, etc.) or git directly appears on the row; any removed externally goes.
+sync() {
+  local p="$1" force_render="$2"
+  [ -f "$store/$p" ] || { [ "$force_render" = --render ] && render "$p"; return 0; }
+  acquire_lock "$p" || return 0
+  typeset -A seen_common disc_branch disc_main disc_base
+  local -a disc_dirs=()
+  local d common main main_branch line
+  while IFS= read -r d || [ -n "$d" ]; do
+    [ -n "$d" ] && [ -d "$d" ] || continue
+    common="$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || continue
+    [ -z "$seen_common[$common]" ] || continue
+    seen_common[$common]=1
+    local idx=0 wt_dir="" wt_head="" wt_branch="" wt_bare="" wt_prunable=""
+    main="" main_branch=""
+    while IFS= read -r line; do
+      if [ -z "$line" ]; then
+        if [ -n "$wt_dir" ]; then
+          idx=$((idx + 1))
+          if [ "$idx" = 1 ]; then
+            main="${wt_dir:A}"
+            main_branch="${wt_branch:-$(git -C "$main" symbolic-ref --short -q HEAD 2>/dev/null || print main)}"
+          elif [ -z "$wt_bare" ] && [ -z "$wt_prunable" ] && [ -d "$wt_dir" ]; then
+            local cdir="${wt_dir:A}" label=""
+            if [ "$cdir" != "$main" ]; then
+              if [ -n "$wt_branch" ]; then
+                label="$wt_branch"
+              elif [ -n "${cdir:t}" ] && [ "${cdir:t}" != "${main:t}" ]; then
+                label="${cdir:t}"
+              elif [ -n "${cdir:h:t}" ] && [ "${cdir:h:t}" != "/" ]; then
+                label="${cdir:h:t}"
+              else
+                label="${wt_head[1,7]:-detached}"
+              fi
+              disc_dirs+=("$cdir")
+              disc_branch[$cdir]="$label"
+              disc_main[$cdir]="$main"
+              disc_base[$cdir]="$main_branch"
+            fi
+          fi
+        fi
+        wt_dir="" wt_head="" wt_branch="" wt_bare="" wt_prunable=""
+        continue
+      fi
+      case "$line" in
+        "worktree "*) wt_dir="${line#worktree }" ;;
+        "HEAD "*) wt_head="${line#HEAD }" ;;
+        "branch refs/heads/"*) wt_branch="${line#branch refs/heads/}" ;;
+        bare) wt_bare=1 ;;
+        prunable*) wt_prunable=1 ;;
+      esac
+    done < <(git -C "$d" worktree list --porcelain 2>/dev/null; print "")
+  done <"$store/$p"
+
+  typeset -A seen_dirs used_sessions
+  local -a new_lines=() removed=()
+  local changed="" s branch dir main_col base origin cdir nb
+  while IFS=$'\t' read -r s branch dir main_col base origin; do
+    [ -n "$s" ] || continue
+    cdir="${dir:A}"
+    if [ -n "$disc_main[$cdir]" ] && [ -d "$cdir" ]; then
+      seen_dirs[$cdir]=1
+      used_sessions[$s]=1
+      nb="$disc_branch[$cdir]"
+      if [ "$nb" != "$branch" ]; then
+        branch="$nb"
+        changed=1
+        if tmux has-session -t "=$s" 2>/dev/null; then
+          tmux set-option -t "=$s:" @branch "${branch//\#/##}"
+        fi
+      fi
+      new_lines+=("$s	$branch	$dir	$main_col	$base${origin:+	$origin}")
+    else
+      removed+=("$s")
+      changed=1
+    fi
+  done < <(rows "$p")
+
+  for cdir in "${disc_dirs[@]}"; do
+    [ -z "$seen_dirs[$cdir]" ] || continue
+    seen_dirs[$cdir]=1
+    nb="$disc_branch[$cdir]"
+    local key="$(clean "$nb")" cand n=2
+    [ -n "$key" ] || key="wt"
+    cand="$p-wt-$key"
+    while [ -n "$used_sessions[$cand]" ]; do
+      cand="$p-wt-$key-$n"
+      n=$((n + 1))
+    done
+    used_sessions[$cand]=1
+    new_lines+=("$cand	$nb	$cdir	$disc_main[$cdir]	$disc_base[$cdir]	ext")
+    changed=1
+  done
+
+  if [ -n "$changed" ]; then
+    local lf="$(list_file "$p")"
+    if [ "${#new_lines}" -gt 0 ]; then
+      mkdir -p "$store/.worktrees"
+      print -rl -- "${new_lines[@]}" >"$lf.tmp" && mv "$lf.tmp" "$lf"
+    else
+      rm -f "$lf"
+    fi
+  fi
+  release_lock "$p"
+
+  if [ -n "$changed" ]; then
+    local rs
+    for rs in "${removed[@]}"; do
+      [ "$(shown_in "$p")" = "$rs" ] && show "$p" "$p"
+      rm -rf -- "$store/.tabs/$rs"
+      tmux has-session -t "=$rs" 2>/dev/null && "$lib/tab" end "=$rs" >/dev/null 2>&1
+    done
+    render "$p"
+  elif [ "$force_render" = --render ]; then
+    render "$p"
+  fi
+}
+
+# Steps to the previous (-1) or next (1) worktree of project $1, wrapping around.
+step() {
+  local p="$1" by="$2"
+  local -a sessions=("$p")
+  local s
+  while IFS=$'\t' read -r s _; do
+    [ -n "$s" ] && sessions+=("$s")
+  done < <(rows "$p")
+  local count=${#sessions}
+  [ "$count" -gt 1 ] || return 0
+  local cur idx=1 i
+  cur="$(shown_in "$p")"
+  for i in {1..$count}; do
+    [ "$sessions[$i]" = "$cur" ] && { idx=$i; break; }
+  done
+  local next=$(( ((idx - 1 + by) % count + count) % count + 1 ))
+  local target="$sessions[$next]"
+  if [ "$target" = "$p" ]; then
+    show "$p" "$p"
+  else
+    start_session "$p" "$target" && show "$p" "$target"
+  fi
 }
 
 # "from main · 4 files · 2 commits", for the right of the row.
@@ -257,14 +459,16 @@ $installed}" | fzf --height=~15 --reverse --no-info --prompt="agent to start> ")
   dir="$top/$key"
   while [ -e "$dir" ]; do dir="$top-$n/$key"; n=$((n + 1)); done
   mkdir -p "${dir:h}"
+  acquire_lock "$p"
   if [ -n "$existing" ]; then
-    git -C "$main" worktree add -q "$dir" "$name" || die "git couldn't make the worktree"
+    git -C "$main" worktree add -q "$dir" "$name" || { release_lock "$p"; die "git couldn't make the worktree"; }
   else
-    git -C "$main" worktree add -q -b "$name" "$dir" "$from" || die "git couldn't make the worktree"
+    git -C "$main" worktree add -q -b "$name" "$dir" "$from" || { release_lock "$p"; die "git couldn't make the worktree"; }
   fi
   copy_included "$main" "$dir"
   mkdir -p "$store/.worktrees"
   print -r -- "$s	$name	$dir	$main	$from" >>"$(list_file "$p")"
+  release_lock "$p"
   start_session "$p" "$s"
   if [ "$agent" != none ] && [ -n "$agent" ]; then
     AW_NO_OPEN=1 "$lib/project" tab "$s" "$agent" >/dev/null 2>&1
@@ -299,17 +503,44 @@ current_wt() {
   print -r -- "$s"
 }
 
-merged() { # main repo, branch, base
-  git -C "$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null
+merged() { # main repo, branch, base[, dir]
+  local ref="$2"
+  if ! is_branch "$1" "$ref" && [ -n "$4" ]; then
+    ref="$(git -C "$4" rev-parse HEAD 2>/dev/null)" || return 1
+  fi
+  git -C "$1" merge-base --is-ancestor "$ref" "$3" 2>/dev/null
 }
 
 close() {
   local p="$1" s="$2" force="$3"
-  local row branch dir main base
+  local row branch dir main base origin
   row="$(row_of "$p" "$s")"
   [ -n "$row" ] || die "no worktree $s in $p"
-  branch="$(field "$row" 2)"; dir="$(field "$row" 3)"; main="$(field "$row" 4)"; base="$(field "$row" 5)"
-  local dirty="" keep=""
+  branch="$(field "$row" 2)"; dir="$(field "$row" 3)"; main="$(field "$row" 4)"; base="$(field "$row" 5)"; origin="$(field "$row" 6)"
+  # External worktrees (created by an agent or git directly): confirm before deleting,
+  # and let the user close only its AgVim tabs while leaving the agent's folder intact.
+  if [ "$origin" = ext ] && [ "$force" != yes ] && [ "$force" != yes-merged ] && [ -t 0 ]; then
+    local ext_choice opts=()
+    tmux has-session -t "=$s" 2>/dev/null && opts+=("Close its AgVim tabs only (keep worktree)")
+    opts+=("Remove worktree from git" "Cancel")
+    ext_choice="$(print -rl -- "${opts[@]}" |
+      fzf --height=~6 --reverse --no-info --header="$branch was created outside AgVim ($dir)." --prompt="> ")" || return 0
+    case "$ext_choice" in
+      "Close its AgVim tabs"*)
+        [ "$(shown_in "$p")" = "$s" ] && show "$p" "$p"
+        tmux set-option -t "=$s:" @closing 1 2>/dev/null
+        rm -rf -- "$store/.tabs/$s"
+        render "$p"
+        print -r -- "Closed AgVim tabs for $branch (worktree kept)."
+        "$lib/tab" end "=$s"
+        return 0
+        ;;
+      Remove*) ;;
+      *) return 0 ;;
+    esac
+  fi
+  local dirty="" keep="" has_br=""
+  is_branch "$main" "$branch" && has_br=1
   dirty="$(changes "$main" "$dir")"
   if [ -n "$dirty" ] && [ "$force" != yes ]; then
     [ -t 0 ] || return 2
@@ -320,32 +551,42 @@ close() {
     [[ "$answer" == [yY]* ]] || return 0
   fi
   # yes-merged: squashed into base, which git can't tell.
-  if [ "$force" != yes-merged ] && ! merged "$main" "$branch" "$base"; then
+  if [ "$force" != yes-merged ] && ! merged "$main" "$branch" "$base" "$dir"; then
     if [ "$force" = yes ]; then
       keep=1
     else
       [ -t 0 ] || return 2
       local choice
-      choice="$(print -l "Keep the branch $branch (just close the folder)" "Delete the branch $branch too" "Cancel" |
-        fzf --height=~6 --reverse --no-info --header="$branch isn't merged into $base." --prompt="> ")" || return 0
-      case "$choice" in
-        Keep*) keep=1 ;;
-        Delete*) keep="" ;;
-        *) return 0 ;;
-      esac
+      if [ -n "$has_br" ]; then
+        choice="$(print -l "Keep the branch $branch (just close the folder)" "Delete the branch $branch too" "Cancel" |
+          fzf --height=~6 --reverse --no-info --header="$branch isn't merged into $base." --prompt="> ")" || return 0
+        case "$choice" in
+          Keep*) keep=1 ;;
+          Delete*) keep="" ;;
+          *) return 0 ;;
+        esac
+      else
+        choice="$(print -l "Remove detached worktree $branch anyway" "Cancel" |
+          fzf --height=~5 --reverse --no-info --header="$branch (detached HEAD) isn't merged into $base." --prompt="> ")" || return 0
+        [[ "$choice" == Remove* ]] || return 0
+      fi
     fi
   fi
   # Back to main first if it's what's shown, then stop it and take it away.
   [ "$(shown_in "$p")" = "$s" ] && show "$p" "$p"
   tmux set-option -t "=$s:" @closing 1 2>/dev/null
   rm -rf -- "$store/.tabs/$s"
+  acquire_lock "$p"
   git -C "$main" worktree remove --force "$dir" 2>/dev/null || { rm -rf -- "$dir"; git -C "$main" worktree prune; }
-  if [ -z "$keep" ]; then
+  if [ -z "$keep" ] && [ -n "$has_br" ]; then
     git -C "$main" branch -D "$branch" >/dev/null 2>&1
   fi
-  awk -F'\t' -v s="$s" '$1 != s' "$(list_file "$p")" >"$(list_file "$p").tmp"
-  mv "$(list_file "$p").tmp" "$(list_file "$p")"
-  [ -s "$(list_file "$p")" ] || rm -f "$(list_file "$p")"
+  if [ -f "$(list_file "$p")" ]; then
+    awk -F'\t' -v s="$s" '$1 != s' "$(list_file "$p")" >"$(list_file "$p").tmp"
+    mv "$(list_file "$p").tmp" "$(list_file "$p")"
+    [ -s "$(list_file "$p")" ] || rm -f "$(list_file "$p")"
+  fi
+  release_lock "$p"
   render "$p"
   print -r -- "Closed $branch${keep:+ (the branch is kept)}."
   # Last: run from a tab of that worktree, this script ends with it.
@@ -354,9 +595,10 @@ close() {
 
 merge() {
   local p="$1" s="$2"
-  local row branch dir main base
+  local row branch dir main base cur_branch
   row="$(row_of "$p" "$s")"
   branch="$(field "$row" 2)"; dir="$(field "$row" 3)"; main="$(field "$row" 4)"; base="$(field "$row" 5)"
+  cur_branch="$(git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null)"
   print -r -- "Merging $branch into $base"
   print -r -- ""
   git -C "$dir" --no-pager diff --stat "$(git -C "$dir" merge-base "$base" HEAD)" 2>/dev/null | tail -25
@@ -380,9 +622,16 @@ merge() {
   fi
   case "$how" in
     Push*)
-      git -C "$dir" push -u origin "$branch" || return 1
+      if [ -z "$cur_branch" ]; then
+        print -rn -- "This worktree has a detached HEAD. Branch name to create and push: "
+        read -r cur_branch
+        [ -n "$cur_branch" ] || { print -r -- "Nothing pushed: it needs a branch name."; return 1; }
+        git -C "$dir" checkout -q -b "$cur_branch" || return 1
+        branch="$cur_branch"
+      fi
+      git -C "$dir" push -u origin "$cur_branch" || return 1
       if command -v gh >/dev/null; then
-        (cd "$dir" && gh pr create --fill --base "$base" --head "$branch") || return 1
+        (cd "$dir" && gh pr create --fill --base "$base" --head "$cur_branch") || return 1
       fi
       return 0
       ;;
@@ -403,17 +652,18 @@ merge() {
     print -r -- "When they're solved, press Merge again."
     return 1
   fi
-  local here
+  local here target_ref
   here="$(git -C "$main" symbolic-ref --short -q HEAD)"
   if [ "$here" != "$base" ]; then
     print -r -- "The project's own folder is on ${here:-a detached HEAD}, not $base: switch it to $base first."
     return 1
   fi
+  target_ref="${cur_branch:-$(git -C "$dir" rev-parse HEAD)}"
   if [[ "$how" == Squash* ]]; then
-    git -C "$main" merge -q --squash "$branch" || return 1
+    git -C "$main" merge -q --squash "$target_ref" || return 1
     git -C "$main" commit -q -m "$branch" || return 1
   else
-    git -C "$main" merge -q --no-edit --ff "$branch" || return 1
+    git -C "$main" merge -q --no-edit --ff "$target_ref" || return 1
   fi
   print -r -- "Merged $branch into $base."
   print -rn -- "Close the worktree now? (Y/n) "
@@ -473,7 +723,8 @@ case "$cmd" in
     ;;
   list)
     p="$(here_project "$project")" || exit 1
-    rows "$p" | while IFS=$'\t' read -r s branch dir main base; do
+    sync "$p" >/dev/null 2>&1
+    rows "$p" | while IFS=$'\t' read -r s branch dir main base origin; do
       state="closed"; tmux has-session -t "=$s" 2>/dev/null && state="running"
       print -r -- "$branch  ($state, from $base)  $dir"
     done
@@ -497,6 +748,8 @@ case "$cmd" in
     p="$(here_project "$project")" || exit 1
     if [ -n "$args[1]" ]; then
       s="$p-wt-$(clean "$args[1]")"
+      [ -n "$(row_of "$p" "$s")" ] || s="$(rows "$p" | awk -F'\t' -v b="$args[1]" '$2 == b { print $1; exit }')"
+      [ -n "$s" ] || s="$p-wt-$(clean "$args[1]")"
     else
       s="$(tmux display -p -t "$TMUX_PANE" '#{session_name}' 2>/dev/null)"
       [ -n "$(row_of "$p" "$s")" ] || die "say which: agvim worktree close <name>"
@@ -517,9 +770,9 @@ case "$cmd" in
         start_session "$p" "$s" && show "$p" "$s"
         ;;
       c*)
-        # Merged and clean closes at once; anything to decide opens a popup to ask.
+        # Merged and clean closes at once; external or anything to decide opens a popup.
         row="$(row_of "$p" "$s")"
-        if [ -z "$(changes "$(field "$row" 4)" "$(field "$row" 3)")" ] && merged "$(field "$row" 4)" "$(field "$row" 2)" "$(field "$row" 5)"; then
+        if [ "$(field "$row" 6)" != ext ] && [ -z "$(changes "$(field "$row" 4)" "$(field "$row" 3)")" ] && merged "$(field "$row" 4)" "$(field "$row" 2)" "$(field "$row" 5)" "$(field "$row" 3)"; then
           close "$p" "$s" yes
         else
           bar display-popup -c "$client" -E -w 70% -h 50% "env -u TMUX ~/.local/bin/agvim _worktree close-ask ${(q)p} ${(q)s}"
@@ -528,21 +781,43 @@ case "$cmd" in
     esac
     exit 0
     ;;
+  step) # project, -1 or 1: previous or next worktree (wrapping around)
+    exec >/dev/null 2>&1
+    step "$args[1]" "$args[2]"
+    exit 0
+    ;;
   move) # project, session, -1 or 1: moves it along the row, never before main
     exec >/dev/null 2>&1
     p="$args[1]" s="$args[2]" by="$args[3]"
+    acquire_lock "$p" || exit 0
     f="$(list_file "$p")"
     n="$(rows "$p" | awk -F'\t' -v s="$s" '$1 == s { print NR }')"
     to=$((n + by)) all="$(rows "$p" | wc -l)"
-    [ -n "$n" ] && [ "$to" -ge 1 ] && [ "$to" -le "$all" ] || exit 0
-    awk -v a="$n" -v b="$to" '{ l[NR] = $0 } END { t = l[a]; l[a] = l[b]; l[b] = t; for (i = 1; i <= NR; i++) print l[i] }' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
-    render "$p"
+    if [ -n "$n" ] && [ "$to" -ge 1 ] && [ "$to" -le "$all" ]; then
+      awk -v a="$n" -v b="$to" '{ l[NR] = $0 } END { t = l[a]; l[a] = l[b]; l[b] = t; for (i = 1; i <= NR; i++) print l[i] }' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
+      release_lock "$p"
+      render "$p"
+    else
+      release_lock "$p"
+    fi
     exit 0
     ;;
   close-ask)
     popup=1
     close "$args[1]" "$args[2]"
     sleep 1
+    ;;
+  sync)
+    exec >/dev/null 2>&1
+    sync "${args[1]:-$(here_project "$project")}" "$args[2]"
+    exit 0
+    ;;
+  sync-all)
+    exec >/dev/null 2>&1
+    for p in ${(f)"$(bar list-windows -t '=projects' -F '#{window_name}' 2>/dev/null)"}; do
+      sync "$p"
+    done
+    exit 0
     ;;
   render) render "${args[1]:-$(here_project "$project")}" ;;
   render-all)

@@ -375,7 +375,7 @@ tabs_catch_up() {
   local win name
   bar list-windows -t '=projects' -F '#{window_id}	#{window_name}' 2>/dev/null | while IFS=$'\t' read -r win name; do
     "$lib/colours" next bar "$win"
-    "$lib/worktree" render "$name"
+    "$lib/worktree" sync "$name" --render
   done
   tmux list-windows -a -F '#{window_id}' 2>/dev/null | while read -r win; do
     "$lib/colours" next work "$win"
