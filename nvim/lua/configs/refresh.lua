@@ -35,4 +35,22 @@ vim.api.nvim_create_user_command("AgvimRefresh", function(opts)
   M.restart(opts.args)
 end, { nargs = 1, complete = "file", desc = "agvim refresh: restart with the same files and splits" })
 
+-- On :restart (including agvim refresh), the TUI starts the new server before the old
+-- one finishes tearing down child jobs (LSPs, Copilot) and deleting its swapfiles.
+-- Releasing swapfiles in VimLeave — once exit is committed, before job teardown —
+-- stops the new server from hitting W325 and leaving .swo files behind.
+local group = vim.api.nvim_create_augroup("AgvimRefreshSwap", { clear = true })
+vim.api.nvim_create_autocmd("VimLeave", {
+  group = group,
+  callback = function()
+    for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+      if vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].swapfile then
+        pcall(function()
+          vim.bo[buf].swapfile = false
+        end)
+      end
+    end
+  end,
+})
+
 return M
