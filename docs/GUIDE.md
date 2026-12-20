@@ -58,7 +58,7 @@ When a bar has more tabs than fit, it scrolls to keep the current one in view: c
 
 More: [nvim/README.md](../nvim/README.md), and the top of [tmux/tmux.conf](../tmux/tmux.conf).
 
-In AgVim's kitty windows, the **AgVim** menu in the Mac's menu bar has the main actions. In any kitty window showing AgVim, Cmd-T opens a shell tab, Cmd-Shift-[ / ] switch projects, Cmd and a number go to a tab (Cmd-0 moves the numbers to the worktrees or projects), and Cmd-O / Cmd-B then a number go to a project / worktree; other terminals use Ctrl-Space instead (keys below). Alt keys need the terminal to send Option as Alt, which those windows do. If you type `agvim` in another terminal, turn it on yourself: in iTerm2 under Profiles → Keys → Left Option key → Esc+, in Terminal under Settings → Profiles → Keyboard → Use Option as Meta key.
+In AgVim's kitty windows, the **AgVim** menu in the Mac's menu bar has the main actions. In any kitty window showing AgVim, Cmd-T opens a shell tab, Cmd-Shift-[ / ] switch projects, Cmd and a number go to a tab (Cmd-0 moves the numbers to the worktrees or projects), Cmd-O / Cmd-B then a number go to a project / worktree, and Cmd-click opens links (URLs and terminal hyperlinks); other terminals use Ctrl-Space instead (keys below). Alt keys need the terminal to send Option as Alt, which those windows do. If you type `agvim` in another terminal, turn it on yourself: in iTerm2 under Profiles → Keys → Left Option key → Esc+, in Terminal under Settings → Profiles → Keyboard → Use Option as Meta key.
 
 ## Commands
 

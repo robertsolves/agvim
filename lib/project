@@ -394,8 +394,8 @@ refresh() {
   nvim --headless "+lua require('base46').load_all_highlights()" +qa >/dev/null 2>&1
   tmux source-file ~/.tmux.conf 2>/dev/null
   bar source-file "$conf" 2>/dev/null
-  # Reload AgVim's own kitty window so Cmd key changes from keys.conf apply straight away.
-  pkill -USR1 -f '/.config/agvim/AgVim\.app/' 2>/dev/null || true
+  # Reload kitty (AgVim's own window and plain kitty) so Cmd key and link changes apply straight away.
+  pkill -USR1 -f '/(\.config/agvim/AgVim|kitty)\.app/Contents/MacOS/kitty' 2>/dev/null || true
   tabs_catch_up
   local state="${XDG_STATE_HOME:-$HOME/.local/state}/nvim"
   mkdir -p "$state"
