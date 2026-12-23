@@ -43,6 +43,9 @@
 #   agvim stop                       save everything, stop it all, close the window
 #   agvim keep-running [on|off]      closing the window leaves everything running (on
 #                                      by default); off stops it all, like agvim stop
+#   agvim pause [on|off|seconds]     a Neovim tab you aren't looking at is paused, with
+#                                      its language servers, until you show it (on by
+#                                      default, after 30 seconds); and what's paused now
 #   agvim diff [rev]                 every git change here, side by side
 #   agvim ai [source|off|list]       AI suggestions as you type: free Copilot, or your key
 #                                      for Claude, OpenAI, Gemini, DeepSeek and many more
@@ -662,6 +665,12 @@ case "$cmd" in
       print -r -- "Closing the window keeps every project running; agvim stop stops them."
     fi
     ;;
+  pause)
+    case "$1" in
+      "" | on | off | <1->) exec "$lib/pause" "$@" ;;
+      *) die "usage: agvim pause [on|off|<seconds>]" ;;
+    esac
+    ;;
   autoupdate)
     off=~/.config/agvim/auto-update-off
     case "$1" in
@@ -679,7 +688,7 @@ case "$cmd" in
     print -r -- "version $(git -C "$repo" describe --tags --always 2>/dev/null || print unknown)"
     ;;
   help | -h | --help) help ;;
-  _p | _project | _projects | _open-project | _tab | _gd | _attention | _colours | _worktree | _send | _running | _skills | _init | _jump | _kitty-keys | _keys | _shell) exec "$lib/${cmd#_}" "$@" ;;
+  _p | _project | _projects | _open-project | _tab | _gd | _attention | _colours | _worktree | _send | _running | _skills | _init | _jump | _kitty-keys | _keys | _shell | _pause) exec "$lib/${cmd#_}" "$@" ;;
   *)
     print -r -- "agvim: no command called $cmd. See agvim help" >&2
     exit 1

@@ -397,6 +397,9 @@ refresh() {
   # Reload kitty (AgVim's own window and plain kitty) so Cmd key and link changes apply straight away.
   pkill -USR1 -f '/(\.config/agvim/AgVim|kitty)\.app/Contents/MacOS/kitty' 2>/dev/null || true
   tabs_catch_up
+  # A paused Neovim (lib/pause) goes on, to restart like the others; out of sight, it
+  # is paused again once it has.
+  "$lib/pause" resume-all
   local state="${XDG_STATE_HOME:-$HOME/.local/state}/nvim"
   mkdir -p "$state"
   find "$state" -name 'agvim-refresh-*.vim' -mtime +1 -delete 2>/dev/null # earlier refreshes

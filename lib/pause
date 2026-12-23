@@ -1,0 +1,217 @@
+#!/bin/zsh
+# pause: a Neovim tab you aren't looking at is paused, with its language servers and
+# everything else it started, so it uses no CPU; showing the tab continues it at once.
+# Its memory stays its own, but macOS can put what a paused program holds aside.
+#
+#   pause [on|off|<seconds>]   the setting (agvim pause): on by default, 30 seconds
+#                              after a tab goes out of sight; and what's paused now
+#   pause sync                 what's shown changed (tmux's hooks, by way of
+#                              lib/attention sync): continue what's on screen
+#   pause tick                 from lib/attention watch, every few seconds: pause what
+#                              has been out of sight long enough, continue what's shown
+#   pause resume <target>...   continue what's in these tabs (@id) or sessions (=name),
+#                              before lib/tab closes them
+#   pause resume-all           continue everything (agvim refresh, pause off)
+#
+# Only a Neovim that a tab runs itself (the nvim tab, a folder's tab) is paused: one
+# you started at a shell's prompt is that shell's job, and stopping it would hand the
+# prompt back. One with a terminal running in it (Claude on Space ac), a Claude
+# connected to it from another tab (Space tc), a debug session or an install going is
+# left alone (nvim/lua/configs/pause.lua says so), and looked at again later.
+#
+# Paused is SIGSTOP, to Neovim and all it started. Each paused tab has a guard, which
+# continues them if the tab's shell goes while they're stopped (tmux killed, a crash):
+# a stopped program can't see its terminal close, and would stay for good.
+#
+# Used as `agvim _pause`. sync, tick and resume print nothing and exit 0: hooks run them.
+export PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+case "$1" in sync | tick | resume | resume-all | guard) exec >/dev/null 2>&1 ;; esac
+unset TMUX # it may be the bar's; every tmux below is yours
+bar() { command tmux -L projects "$@"; }
+zmodload zsh/datetime
+self="${0:A}" # a function's own $0 is its name
+config=~/.config/agvim/pause
+
+# "off", or how many seconds out of sight before a tab is paused.
+setting() {
+  local v="$AGVIM_PAUSE_AFTER"
+  [ -n "$v" ] || { [ -f "$config" ] && v="$(<"$config")"; }
+  if [ "$v" = off ]; then print off; elif [[ "$v" == <1-> ]]; then print -r -- "$v"; else print 30; fi
+}
+
+# Every pane that has a Neovim (@nvim-server, from configs/pause.lua) or is paused,
+# as P rows, and every client as C rows, in one tmux call.
+rows() {
+  tmux list-clients -F 'C	#{client_tty}	#{window_id}' \; \
+    list-panes -a -F 'P	#{pane_id}	#{window_id}	#{pane_tty}	#{pane_pid}	#{?#{@nvim-server},#{@nvim-server},-}	#{?#{@paused},#{@paused},-}	#{?#{@pause-at},#{@pause-at},-}	#{session_name}	#{window_name}' 2>/dev/null |
+    awk -F'\t' '$1 == "C" || $6 != "-" || $7 != "-"'
+}
+
+# The windows on screen, from the C rows in $1: what each client shows, except one
+# inside a tab of the bar that isn't the bar's current one, or with no window on the bar.
+shown() {
+  local bar_panes on_bar=0 line f
+  bar_panes="$(bar list-panes -s -t '=projects' -F '#{pane_tty}	#{window_active}' 2>/dev/null)"
+  [ -z "$bar_panes" ] || [ -z "$(bar list-clients 2>/dev/null)" ] || on_bar=1
+  typeset -A in_bar
+  for line in ${(f)bar_panes}; do
+    f=("${(@ps:\t:)line}")
+    in_bar[$f[1]]="$f[2]"
+  done
+  for line in ${(f)1}; do
+    f=("${(@ps:\t:)line}")
+    [ "$f[1]" = C ] || continue
+    if [ -n "$in_bar[$f[2]]" ]; then
+      [ "$on_bar" = 1 ] && [ "$in_bar[$f[2]]" = 1 ] && print -r -- "$f[3]"
+    else
+      print -r -- "$f[3]"
+    fi
+  done
+}
+
+# Continues pane $1, paused as $2: its guard's pid, then the stopped ones.
+resume_pane() {
+  local parts=(${=2})
+  (( $#parts > 1 )) && kill -CONT ${parts[2,-1]} 2>/dev/null
+  # The guard, only if that pid still is one: a pid can be someone else's by now.
+  [[ "$(ps -o args= -p "$parts[1]" 2>/dev/null)" == *"pause guard "* ]] && kill "$parts[1]" 2>/dev/null
+  tmux set-option -pu -t "$1" @paused 2>/dev/null
+  tmux set-option -pu -t "$1" @pause-at 2>/dev/null
+}
+
+# Pauses the Neovim of a pane, if it can be. Fails when it's busy or not one to pause.
+try_pause() { # pane, tty, the pane's own pid, Neovim's server
+  local pane="$1" tty="$2" root="$3" server="$4" found tui pids
+  # The Neovim in front on that terminal, and whether it's a shell's job (a process
+  # group of its own): that one is left alone.
+  found="$(ps -t "${tty#/dev/}" -o pid=,pgid=,stat=,comm= 2>/dev/null | awk '
+    { n = $4; sub(/.*\//, "", n) }
+    n == "nvim" && $3 ~ /\+/ { print $1, ($1 == $2 ? "job" : "tab"); exit }')"
+  if [ -z "$found" ]; then
+    tmux set-option -pu -t "$pane" @nvim-server 2>/dev/null # it has gone
+    return 1
+  fi
+  [ "${found#* }" = tab ] || return 1
+  tui="${found% *}"
+  # Two seconds to answer: a Neovim that doesn't is in the middle of something.
+  [ "$(perl -e 'alarm 2; exec @ARGV' nvim --server "$server" --remote-expr 'luaeval("require([[configs.pause]]).busy()")' 2>/dev/null)" = 0 ] || return 1
+  # It and all it started, parents before children.
+  pids=(${=$(ps -A -o pid=,ppid= | awk -v r="$tui" '
+    { up[$1] = $2 }
+    END { mine[r] = 1; printf "%s", r
+          do { more = 0; for (p in up) if (!(p in mine) && (up[p] in mine)) { mine[p] = 1; more = 1; printf " %s", p } } while (more) }')})
+  kill -STOP $pids 2>/dev/null # (one that has just ended fails it; the rest are stopped)
+  # The guard, in a session of its own: nothing that ends with the bar or a terminal
+  # takes it along.
+  perl -MPOSIX -e 'setsid(); exec @ARGV' "$self" guard "$root" $pids </dev/null >/dev/null 2>&1 &!
+  tmux set-option -p -t "$pane" @paused "$! $pids" 2>/dev/null
+  return 0
+}
+
+tick() {
+  local after="$(setting)" all="$(rows)" now="$EPOCHSECONDS" line f paused_now=""
+  [[ "$all" == *$'\n'P* || "$all" == P* ]] || return 0 # no Neovim anywhere
+  if [ "$after" = off ]; then
+    resume_all "$all"
+    return 0
+  fi
+  local on_screen=(${(f)"$(shown "$all")"})
+  for line in ${(f)all}; do
+    f=("${(@ps:\t:)line}")
+    [ "$f[1]" = P ] || continue
+    # pane, window, tty, pid, server, paused, when to pause
+    if (( ${on_screen[(Ie)$f[3]]} )); then
+      if [ "$f[7]" != - ]; then resume_pane "$f[2]" "$f[7]"
+      elif [ "$f[8]" != - ]; then tmux set-option -pu -t "$f[2]" @pause-at 2>/dev/null; fi
+      continue
+    fi
+    [ "$f[7]" = - ] && [ "$f[6]" != - ] || continue
+    if [ "$f[8]" = - ]; then
+      tmux set-option -p -t "$f[2]" @pause-at "$((now + after))" 2>/dev/null # out of sight from now
+    elif (( now >= f[8] )); then
+      if try_pause "$f[2]" "$f[4]" "$f[5]" "$f[6]"; then
+        paused_now=1
+      else
+        tmux set-option -p -t "$f[2]" @pause-at "$((now + after))" 2>/dev/null # look again then
+      fi
+    fi
+  done
+  # You may have shown one of them while it was being paused: the hook's sync came
+  # too early to see it, so look once more.
+  [ -z "$paused_now" ] || show
+}
+
+# Continues what's on screen.
+show() {
+  local all="$(rows)" line f
+  [[ "$all" == *$'\n'P* || "$all" == P* ]] || return 0
+  local on_screen=(${(f)"$(shown "$all")"})
+  for line in ${(f)all}; do
+    f=("${(@ps:\t:)line}")
+    [ "$f[1]" = P ] && (( ${on_screen[(Ie)$f[3]]} )) || continue
+    if [ "$f[7]" != - ]; then resume_pane "$f[2]" "$f[7]"
+    elif [ "$f[8]" != - ]; then tmux set-option -pu -t "$f[2]" @pause-at 2>/dev/null; fi
+  done
+}
+
+resume_all() { # the rows, if they've been read already
+  local all="${1:-$(rows)}" line f
+  for line in ${(f)all}; do
+    f=("${(@ps:\t:)line}")
+    [ "$f[1]" = P ] && [ "$f[7]" != - ] && resume_pane "$f[2]" "$f[7]"
+  done
+}
+
+case "$1" in
+  sync) show ;;
+  tick) tick ;;
+  resume-all) resume_all ;;
+  resume)
+    shift
+    for t in "$@"; do
+      if [[ "$t" == "="* ]]; then flag=(-s); else flag=(); fi
+      for line in ${(f)"$(tmux list-panes $flag -t "$t" -F '#{pane_id}	#{@paused}' 2>/dev/null)"}; do
+        [ -n "${line#*	}" ] && resume_pane "${line%%	*}" "${line#*	}"
+      done
+    done
+    ;;
+  guard)
+    # For as long as the tab's shell ($2) is there. Gone with these still stopped, they
+    # are continued, so they see their terminal has closed and end.
+    trap '' HUP
+    shift
+    root="$1"
+    shift
+    # Two seconds at a time, without starting a sleep each time where zsh can.
+    if zmodload zsh/zselect 2>/dev/null; then nap() { zselect -t 200; true; }; else nap() { sleep 2; }; fi
+    while kill -0 "$root" 2>/dev/null; do nap; done
+    kill -CONT "$@" 2>/dev/null
+    ;;
+  "" | status | on | off | <1->)
+    case "$1" in
+      on) rm -f "$config" ;;
+      off | <1->) mkdir -p "${config:h}"; print -r -- "$1" >"$config" ;;
+    esac
+    after="$(setting)"
+    if [ "$after" = off ]; then
+      resume_all >/dev/null 2>&1
+      print -r -- "Neovim tabs keep running when you aren't looking at them."
+      exit 0
+    fi
+    print -r -- "A Neovim tab you aren't looking at is paused after $after seconds, and continues when you show it."
+    count=0
+    for line in ${(f)"$(rows)"}; do
+      f=("${(@ps:\t:)line}")
+      [ "$f[1]" = P ] && [ "$f[7]" != - ] || continue
+      parts=(${=f[7]})
+      print -r -- "Paused now: $f[9] · $f[10] ($(($#parts - 1)) processes)"
+      count=$((count + 1))
+    done
+    [ "$count" -gt 0 ] || print -r -- "Nothing is paused right now."
+    ;;
+  *)
+    sed -n '2,14p' "${0:A}" | sed 's/^# \{0,1\}//'
+    [ "$1" = -h ] || [ "$1" = --help ]
+    ;;
+esac
+exit 0

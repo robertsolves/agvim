@@ -20,6 +20,8 @@ Or type `agvim` in any terminal. It asks what you want to do.
 
 **Closing keeps your work running.** Closing the terminal window leaves every project running in the background, so a busy agent or build carries on; run `agvim` again and choose **Back to what's running** (or `agvim continue`). The `agvim` menu has a switch, **Keep terminals running after closing [on]**, and `agvim keep-running off` does the same: then closing stops everything, like `agvim stop`. The icon on a project saves its tabs and stops it. Either way the tabs are saved as you go, so after a restart or a crash opening a project brings them back with what shells last printed and the files and splits Neovim had. Each agent tab comes back as its own conversation: a Claude or Freebuff tab as the one it had; other agents can only continue their last one, so one of their tabs does and the rest start new (Amp and Qwen always start fresh). A project only starts when you first look at its tab.
 
+**A Neovim tab you aren't looking at is paused.** Thirty seconds after its tab goes out of sight (another tab, another project, or the window closed), Neovim and everything it started, such as its language servers, stop using the CPU; showing the tab continues them at once, with whatever you typed meanwhile. Their memory stays theirs, though macOS can set aside what a paused program holds. A Neovim with a terminal running in it (Claude on `Space ac`), a Claude connected to it from a tab of its own (`Space tc`), a debug session or an install going is left alone, and so is one you started yourself at a shell's prompt. `agvim pause` shows what's paused now; `agvim pause 120` waits two minutes, and `agvim pause off` never pauses.
+
 After a stop, other programs, such as a dev server, come back as a shell, so start them again. Saved shell output can include anything you printed. It stays on your Mac in `saved-projects/.tabs`, readable only by you.
 
 **Tabs you can tell apart**: each tab's name has a colour of its own from the theme, and the icon next to it closes it. Closing a tab or a project stops everything started in it, also what would run on in the background, so nothing keeps working unseen. Each one shows its number, to go to it with Cmd and the number (keys below); the numbers of the row Cmd goes to are lit, dark on light, and clicking a tab in a row makes it that row. Right-click a tab to rename it or give it another colour; drag it, or press Alt-Shift-Left / Right, to move it. Projects at the top work the same way. Or double-click a tab, project or worktree: it gets a `*`, and Left / Right move it, Delete closes it (asking first) and r renames it, until you press any other key. A worktree is named by its branch, so it can't be renamed.
@@ -108,6 +110,8 @@ agvim keys reset             # reset keybinding overrides back to defaults
 agvim save                   # save everything now (it's automatic too)
 agvim stop                   # save everything and stop it all
 agvim keep-running off       # closing the window stops it all (on by default)
+agvim pause                  # what's paused now: Neovim tabs you aren't looking at
+agvim pause off              # never pause them (on by default; a number: seconds to wait)
 agvim diff [rev]             # every git change here, side by side
 agvim ai                     # AI suggestions as you type: choose a source, add a key
 agvim ai list                # every source, and which are ready

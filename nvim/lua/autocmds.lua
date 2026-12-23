@@ -61,6 +61,8 @@ require "configs.session"
 require "configs.refresh"
 -- The tabs' colours follow the theme.
 require "configs.tab_colours"
+-- Out of sight, this Neovim is paused (lib/pause): how to reach it, and when not to.
+require "configs.pause"
 
 -- Logs (lsp.log, mason.log...) grow for as long as you use Neovim: one over 5 MB is
 -- emptied a few seconds after starting, so they never fill the disk.

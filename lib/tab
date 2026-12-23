@@ -12,6 +12,7 @@
 
 # Never talk to the projects bar by mistake when called with its TMUX set.
 [[ "$TMUX" == */projects,* ]] && unset TMUX
+lib="${0:A:h}" # a function's own $0 is its name
 
 new() {
   local s="$1" n=1
@@ -48,6 +49,9 @@ descendants_of() {
 # programs end on; what's left a moment later is asked to stop, then made to.
 finish() {
   trap '' HUP # closing from a shell inside this tab/project must still finish stopping it
+  # A paused Neovim (lib/pause) goes on first: stopped, it couldn't see its tab close
+  # and end by itself, saving what it has.
+  "$lib/pause" resume "$@"
   local t rows=() roots=() ids=() server pids=()
   for t in "$@"; do
     if [[ "$t" == "="* ]]; then rows+=(${(f)"$(tmux list-panes -s -t "$t" -F '#{pane_pid} #{pane_id}' 2>/dev/null)"})

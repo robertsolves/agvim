@@ -26,6 +26,7 @@ typeset -A expect=(
   keys 'generated files: 3|list shows sections: 2|after default Alt-\.: 2|override shown: 1|old Alt-\. unbound: 1|new Alt-n works: 1|cmd-only slot allocated: 1|cmd-only slot works: 1|override file gone: 1|default Alt-\. restored: 1|^mode=0 bar mode=0$'
   links 'bar features has hyperlinks: 1|osc8 reached kitty: 1|kitty cmd-click: open_grabbed=1 open_ungrabbed=1 discard_press=1|^mode=0 bar mode=0$'
   refresh 'before swp: 2|restarted: 1|w325 on screen: 0|swo after refresh: 0|b swp after refresh: 1|w325 after reopen: 0|swo after reopen: 0'
+  pause 'Neovim, its server and a job: 3|shown, stopped: 0|just out of sight, stopped: 0|out of sight, stopped: 3 guards: 1|its tab.s shell runs: 1|status lists it: 1|shown again, stopped: 0 guards: 0 marked: :|typed meanwhile arrived: 1|other project, stopped: 3|its project again, stopped: 0|no window, stopped: 3|window again, stopped: 0|off: stopped 3 -> 0|off, out of sight, stopped: 0|busy, stopped: 0|terminal ended, stopped: 3|a shell.s own: found 1 stopped 0 prompt taken back: 0|closed while paused: stopped 3, left: 0 guards: 0|tmux gone: stopped 3, left: 0 guards: 0|paused after 45 seconds|keep running when you|usage: agvim pause'
   up 'brew upgrade neovim|brew upgrade --cask kitty|MasonToolsUpdateSync|install rc=0'
 )
 # Whatever this test left behind: only its own servers, by their socket files. Never
@@ -46,7 +47,7 @@ clean_up() {
 
 failed=0
 tests=("$@")
-[ $# -gt 0 ] || tests=(site full app menu name bottom cli close keep agents jump keys links refresh ai ai-suggest ai-providers autoupdate up)
+[ $# -gt 0 ] || tests=(site full app menu name bottom cli close keep agents jump keys links refresh pause ai ai-suggest ai-providers autoupdate up)
 for t in "${tests[@]}"; do
   [ -f "$here/$t.sh" ] && [ -n "$expect[$t]" ] || { print -r -- "FAIL $t (no such test)"; failed=1; continue; }
   # Bounded, so a test that hangs can't stop the rest. Its servers end with it.

@@ -14,11 +14,13 @@
 #                                  prints the title, updates @auto-title, session & state
 #   attention bell <window id>     tmux's alert-bell hook
 #   attention sync                 after you switch tabs, projects or focus: clears
-#                                  done/attention on what's shown and updates the bar
+#                                  done/attention on what's shown and updates the bar;
+#                                  a paused Neovim that's shown continues (lib/pause)
 #   attention jump <sess> <win>    from a clicked notification: go straight to that
 #                                  project, worktree and tab, then focus AgVim
 #   attention watch [--restart]    while the bar is up: every agent's dot from what
-#                                  its screen does (watch_tick), for agents without hooks
+#                                  its screen does (watch_tick), for agents without hooks;
+#                                  and pauses Neovim tabs out of sight (lib/pause tick)
 #   attention kind <tty>           what runs in front there (fg_kind), for lib/send
 #
 # Used as `agvim _attention`, from tmux.conf, projects.conf, lib/claude-settings.json,
@@ -477,6 +479,7 @@ case "$1" in
     mark "$2" done
     ;;
   sync)
+    "$here/pause" sync # first: a paused Neovim you've just shown goes on at once
     shown="$(visible)"
     cleared=""
     if [ -n "$shown" ]; then
@@ -552,9 +555,13 @@ case "$1" in
     while bar has-session -t '=projects' 2>/dev/null; do
       watch_tick
       if (( wt_tick % 2 == 0 )); then watch_worktrees; fi
+      # A Neovim tab out of sight long enough is paused (lib/pause): looked at every
+      # five seconds, like the loop itself when no window shows the bar.
+      if [ -z "$flags" ] || (( wt_tick % 5 == 0 )); then "$here/pause" tick; fi
       wt_tick=$((wt_tick + 1))
       if [ -n "$flags" ]; then sleep 1; else sleep 5; fi
     done
+    "$here/pause" resume-all # the bar has gone, and nothing else would continue them
     ;;
 esac
 exit 0
