@@ -346,6 +346,12 @@ start() {
     wt="$(cat /dev/null "$store"/.worktrees/*(N.) 2>/dev/null | awk -F'\t' -v s="$1" '$1 == s { print $3; exit }')"
     [ -n "$wt" ] && [ -d "$wt" ] && folders=("$wt")
   fi
+  # A project (or worktree) whose folders are all gone: moved, or on a disk that isn't
+  # connected. Its tabs would open in your home folder and be saved as belonging there,
+  # so they'd stay there once the folder is back. Only a console has no folder.
+  if [ "${#folders}" -eq 0 ] && { [ -f "$store/$1" ] || [ -n "$wt" ]; }; then
+    die "$1's folder isn't there: ${wt:-$(head -1 "$store/$1")}"
+  fi
   if [ -s "$store/.tabs/$1/tabs" ]; then
     restore "$1" "${folders[@]}"
     own "$1"
@@ -357,7 +363,6 @@ start() {
     return
   fi
   [ -f "$store/$1" ] || [ -n "$wt" ] || die "no project called $1"
-  [ "${#folders}" -gt 0 ] || die "$1 has no folders left"
   local sz=(${=$(pane_size)})
   tmux new-session -d -s "$1" -n nvim -x "$sz[1]" -y "$sz[2]" -c "$folders[1]" "nvim .; true"
   own "$1"

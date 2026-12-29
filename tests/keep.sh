@@ -82,6 +82,12 @@ mkdir -p $repo/saved-projects/.tabs/B; print -r -- "1	nvim	1	-	-	1	$HOME/code/b	
 agvim _project start B; sleep 1; echo "B: $(win B) panes alive: $(tmux list-panes -s -t '=B' -F '#{pane_dead}' | grep -c 0)"
 tmux rename-window -t '=B:3' ""; agvim _project save B; agvim _project close B; agvim _project start B; sleep .5; echo "B after empty name: $(win B)"
 
+echo "--- a project whose folder is gone doesn't open, or move, to the home folder"
+agvim _project close B; mv ~/code/b ~/code/b-moved; before=$(cat $repo/saved-projects/.tabs/B/tabs)
+echo "folder gone: $(agvim _project start B 2>&1) session=$(tmux has-session -t '=B' 2>/dev/null && echo 1 || echo 0) saved tabs kept: $([ "$(cat $repo/saved-projects/.tabs/B/tabs)" = "$before" ] && echo 1 || echo 0)"
+mv ~/code/b-moved ~/code/b; agvim _project start B; sleep 1
+echo "folder back, tabs in: $(tmux list-panes -s -t '=B' -F '#{pane_current_path}' | sort -u | sed "s#^$HOME#~#" | tr '\n' ',')"
+
 echo "--- closing or renaming with the bar down keeps 'continue'"
 print -l agvim A B > $repo/saved-projects/.open
 agvim _project close B; tr '\n' ',' < $repo/saved-projects/.open; echo
