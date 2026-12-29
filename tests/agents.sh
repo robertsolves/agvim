@@ -201,4 +201,13 @@ agvim _worktree step A -1; sleep 1
 echo "scrolled to last: $(screen | sed -n 3p | grep -c 'long-agent-branch-name-06') left marker: $(screen | sed -n 3p | grep -c ' < ')"
 for i in 1 2 3 4 5 6; do git -C ~/code/a worktree remove --force ~/ext-agent/wt-$i; done
 agvim _worktree sync A --render
+
+echo "--- a submodule copied out of its repo"
+mkdir -p ~/code/sub ~/code/plain; print 'gitdir: ../../.git/modules/x/sub' > ~/code/sub/.git
+agvim new ~/code/sub -n S --no-open >/dev/null; agvim new ~/code/plain -n P --no-open >/dev/null
+echo "broken link: $(agvim worktree x -p S --agent none 2>&1 </dev/null)"
+echo "plain folder: $(agvim worktree x -p P --agent none 2>&1 </dev/null)"
+o new-window -t 'o:' "agvim open -p S; sleep 300"
+upto 20 "b show -wqv -t '=projects:=S' @wt 2>/dev/null | grep -q broken"
+echo "row says so: $(b show -wqv -t '=projects:=S' @wt | grep -c 'broken .git link')"
 o kill-server 2>/dev/null; b kill-server 2>/dev/null; tmux kill-server 2>/dev/null

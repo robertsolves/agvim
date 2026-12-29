@@ -72,6 +72,24 @@ repo_here() {
   git -C "$dir" rev-parse --show-toplevel 2>/dev/null
 }
 
+# When folder $1 is in a repo whose .git is a file pointing at a folder that's gone (a
+# submodule or worktree copied or moved out of its repo), so git can't open it: the
+# repo's folder and where it points, tab-separated. Otherwise fails.
+broken_link() {
+  [ -n "$1" ] || return 1
+  local d="${1:A}" to
+  while [ ! -e "$d/.git" ]; do
+    [ "$d" != / ] || return 1
+    d="${d:h}"
+  done
+  [ -f "$d/.git" ] || return 1
+  to="$(sed -n '1s/^gitdir: //p' "$d/.git" 2>/dev/null)"
+  [ -n "$to" ] || return 1
+  [[ "$to" == /* ]] || to="$d/$to"
+  [ ! -e "$to" ] || return 1
+  print -r -- "$d	${to:a}"
+}
+
 # Shows session $2 in project $1's tab of the bar.
 show() {
   local tty
@@ -110,7 +128,9 @@ render() {
   main_dir="$(head -1 "$store/$p" 2>/dev/null)"
   if [ -z "$main_dir" ] || ! git -C "$main_dir" rev-parse --git-dir >/dev/null 2>&1; then
     # Not a git repo (or a console): just its name, nothing to branch.
-    bar set-option -w -t "$win" @wt " #[fg=#7f858e]${p//\#/##}"
+    local why=""
+    broken_link "$main_dir" >/dev/null && why=" #[fg=#e5a54b]broken .git link"
+    bar set-option -w -t "$win" @wt " #[fg=#7f858e]${p//\#/##}$why"
     bar set-option -wu -t "$win" @wt-right
     return 0
   fi
@@ -398,7 +418,11 @@ new() {
   if [ -z "$own" ]; then
     repo="$(git -C "$(head -1 "$store/$p")" rev-parse --show-toplevel 2>/dev/null)"
   fi
-  [ -n "$repo" ] || die "$p isn't a git repo"
+  if [ -z "$repo" ]; then
+    local broken
+    broken="$(broken_link "$(head -1 "$store/$p")")" || die "$p isn't a git repo"
+    die "git can't open $(field "$broken" 1): its .git file points to $(field "$broken" 2), which doesn't exist. That happens when a submodule or worktree is copied or moved out of its repo. Use the original folder, or clone the repo again."
+  fi
   # A worktree's own folder: branch off from what it has, but the repo is the main one.
   local common main
   # The main working tree: the first "worktree" git lists (a submodule's git dir
