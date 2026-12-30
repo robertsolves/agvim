@@ -23,6 +23,7 @@
 # file or folder returns to its place, and any newer ones stay where they are.
 
 set -uo pipefail
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 
 YES=0
 DELETE_REPO=0
@@ -137,7 +138,8 @@ done
 
 step "Shell setup"
 if [ -f "$HOME/.zshrc" ] && grep -q '# agvim$' "$HOME/.zshrc"; then
-  sed -i '' '/# agvim$/d' "$HOME/.zshrc"
+  rest="$(awk '!/# agvim$/' "$HOME/.zshrc")"
+  if [ -n "$rest" ]; then printf '%s\n' "$rest" >"$HOME/.zshrc"; else : >"$HOME/.zshrc"; fi
   note "removed the PATH line from ~/.zshrc"
 else
   note "nothing to remove"
@@ -147,7 +149,8 @@ step "kitty.conf"
 kitty_conf="$HOME/.config/kitty/kitty.conf"
 kitty_removed=0
 if [ -f "$kitty_conf" ] && grep -qx 'include agent-workspace.conf' "$kitty_conf"; then
-  sed -i '' -e '/^# agent-workspace (/d' -e '/^include agent-workspace\.conf$/d' "$kitty_conf"
+  rest="$(awk '!/^# agent-workspace \(/ && $0 != "include agent-workspace.conf"' "$kitty_conf")"
+  if [ -n "$rest" ]; then printf '%s\n' "$rest" >"$kitty_conf"; else : >"$kitty_conf"; fi
   note "removed the include. Restart kitty for it to take effect."
   kitty_removed=1
 fi
@@ -160,25 +163,31 @@ fi
 
 step "Finder's right-click menu"
 extension_id=io.github.robertsolves.agvim.finder.extension
-if [ -d "$HOME/Applications/agvim Finder.app" ]; then
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+if [ "${AGVIM_NO_SYSTEM:-0}" != 1 ] && [ -d "$HOME/Applications/agvim Finder.app" ]; then
   pluginkit -e ignore -i "$extension_id" 2>/dev/null
   pluginkit -r "$HOME/Applications/agvim Finder.app/Contents/PlugIns/agvim-extension.appex" 2>/dev/null
   [ -d "$HOME/Applications/agvim Finder.app/Contents/Helpers/AgVim.app" ] &&
-    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$HOME/Applications/agvim Finder.app/Contents/Helpers/AgVim.app" 2>/dev/null
-  pkill -f agvim-extension
+    "$LSREGISTER" -u "$HOME/Applications/agvim Finder.app/Contents/Helpers/AgVim.app" 2>/dev/null
+  "$LSREGISTER" -u "$HOME/Applications/agvim Finder.app" 2>/dev/null
+  pkill -x agvim-extension
 fi
 rm -rf "$HOME/Applications/agvim Finder.app" "$HOME/Library/Application Scripts/$extension_id"
 rm -rf "$HOME/Library/Containers/$extension_id" 2>/dev/null # macOS may keep this empty folder
 for action in "New Project" "Add to Project" "Open in Neovim"; do # earlier versions
   rm -rf "$HOME/Library/Services/$action.workflow"
 done
-/System/Library/CoreServices/pbs -update 2>/dev/null
+[ "${AGVIM_NO_SYSTEM:-0}" = 1 ] || /System/Library/CoreServices/pbs -update 2>/dev/null
 note "removed"
 
 step "The AgVim app and its Desktop icon"
 [ ! -L "$HOME/Desktop/AgVim.app" ] || rm "$HOME/Desktop/AgVim.app"
+if [ "${AGVIM_NO_SYSTEM:-0}" != 1 ] && [ -d "$HOME/Applications/AgVim.app" ]; then
+  "$LSREGISTER" -u "$HOME/Applications/AgVim.app" 2>/dev/null
+fi
 rm -rf "$HOME/Applications/AgVim.app"
-if [ "$(defaults read /Applications/AgVim.app/Contents/Info CFBundleIdentifier 2>/dev/null)" = io.github.robertsolves.agvim ]; then
+if [ "${AGVIM_NO_SYSTEM:-0}" != 1 ] && [ "$(defaults read /Applications/AgVim.app/Contents/Info CFBundleIdentifier 2>/dev/null)" = io.github.robertsolves.agvim ]; then
+  "$LSREGISTER" -u /Applications/AgVim.app 2>/dev/null
   rm -rf /Applications/AgVim.app
 fi
 note "removed"
@@ -217,8 +226,8 @@ else
 fi
 
 # kitty as AgVim (lib/terminal): out of Launch Services before it goes.
-[ -d "$HOME/.config/agvim/AgVim.app" ] &&
-  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$HOME/.config/agvim/AgVim.app" 2>/dev/null
+[ "${AGVIM_NO_SYSTEM:-0}" != 1 ] && [ -d "$HOME/.config/agvim/AgVim.app" ] &&
+  "$LSREGISTER" -u "$HOME/.config/agvim/AgVim.app" 2>/dev/null
 rm -rf "$HOME/.config/agvim"
 
 if [ "$DELETE_REPO" = 1 ]; then

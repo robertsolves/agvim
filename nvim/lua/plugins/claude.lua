@@ -7,7 +7,10 @@ return {
     -- <leader>tc runs Claude in a new tmux tab, already connected;
     -- <leader>ac opens it on the right instead. Anywhere else, `claude` then /ide.
     "coder/claudecode.nvim",
-    lazy = false,
+    event = "VeryLazy",
+    cond = function()
+      return not vim.g.diff_only and #vim.api.nvim_list_uis() > 0
+    end,
     opts = {
       log_level = "warn", -- not "info": it printed on every start and exit
       terminal = { provider = "native", split_side = "right", split_width_percentage = 0.4 },

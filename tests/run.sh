@@ -4,8 +4,8 @@
 # every line it expects; logs stay in the folder this prints.
 here="${0:A:h}"
 root="${here:h}"
+export AGVIM_NO_SYSTEM=1
 logs="$(mktemp -d /tmp/agvim-tests.XXXX)"
-"$root/macos/bundle.sh" --app-only >/dev/null || { print -r -- "couldn't build the app"; exit 1; }
 
 typeset -A expect=(
   full 'guard message: 1|^stopped|stub programs alive: 0|MARK-SHELL on screen: [1-9]|lazygit|agvim-kept|x on agvim: 0|deleted '
@@ -49,17 +49,32 @@ clean_up() {
 failed=0
 tests=("$@")
 [ $# -gt 0 ] || tests=(site full app menu name bottom cli close keep agents jump keys links notes refresh pause ai ai-suggest ai-providers autoupdate up)
+if (( ${tests[(Ie)app]} )); then
+  "$root/macos/bundle.sh" --app-only >/dev/null || { print -r -- "couldn't build the app"; exit 1; }
+fi
+before=(/tmp/awf.*(N/))
+trap 'clean_up; exit 130' INT TERM
+trap clean_up EXIT
 for t in "${tests[@]}"; do
   [ -f "$here/$t.sh" ] && [ -n "$expect[$t]" ] || { print -r -- "FAIL $t (no such test)"; failed=1; continue; }
   # Bounded, so a test that hangs can't stop the rest. Its servers end with it.
   before=(/tmp/awf.*(N/))
   perl -e 'alarm 240; exec @ARGV' /bin/zsh "$here/$t.sh" >"$logs/$t.log" 2>&1 </dev/null
+  rc=$?
   clean_up
   ok=1
+  if [ "$rc" -eq 142 ]; then
+    ok=0
+    print -r -- "  $t: timed out after 240s"
+  elif [ "$rc" -ne 0 ]; then
+    ok=0
+    print -r -- "  $t: exited with status $rc"
+  fi
   for line in ${(s:|:)expect[$t]}; do
     grep -qE -- "$line" "$logs/$t.log" || { ok=0; print -r -- "  $t: missing: $line"; }
   done
   if [ "$ok" = 1 ]; then print -r -- "pass $t"; else print -r -- "FAIL $t ($logs/$t.log)"; failed=1; fi
 done
+trap - EXIT
 print -r -- "logs: $logs"
 exit $failed

@@ -32,6 +32,7 @@ if [ "$1" = --which ]; then
   print -r -- "$app"
   exit 0
 fi
+[ -f "$script" ] || { print -r -- "agvim terminal: missing script: $1" >&2; exit 1; }
 
 # ~/.config/agvim/AgVim.app: kitty.app renamed, with AgVim's icon and id, and without
 # the file types, links and services that would list it in every Open With menu. An
@@ -39,33 +40,39 @@ fi
 # running. Prints its path, or fails, and kitty runs as itself.
 branded() {
   local kitty="$1" own="$config/AgVim.app" icon="$repo/macos/finder/AppIcon.icns"
-  local made_from plist tmp="$config/.AgVim.app.$$"
+  local made_from plist tmp="$config/.AgVim.app.$$" lock="$config/.AgVim.lock" i got=""
   made_from="$kitty $(plutil -extract CFBundleVersion raw "$kitty/Contents/Info.plist" 2>/dev/null)"
-  if [ "$(plutil -extract AgVimMadeFrom raw "$own/Contents/Info.plist" 2>/dev/null)" = "$made_from" ] &&
-    cmp -s "$icon" "$own/Contents/Resources/AgVim.icns" || pgrep -qf "$own/Contents/MacOS/"; then
-    [ -d "$own" ] && print -r -- "$own"
-    return
-  fi
   mkdir -p "$config"
-  rm -rf "$tmp"
-  plist="$tmp/Contents/Info.plist"
-  if { cp -cR "$kitty" "$tmp" 2>/dev/null || { rm -rf "$tmp" && cp -R "$kitty" "$tmp"; }; } &&
-    cp "$icon" "$tmp/Contents/Resources/AgVim.icns" 2>/dev/null &&
-    plutil -replace CFBundleName -string AgVim "$plist" &&
-    plutil -replace CFBundleDisplayName -string AgVim "$plist" &&
-    plutil -replace CFBundleIdentifier -string io.github.robertsolves.agvim.kitty "$plist" &&
-    plutil -replace CFBundleIconFile -string AgVim.icns "$plist" &&
-    plutil -replace AgVimMadeFrom -string "$made_from" "$plist" &&
-    for key in CFBundleDocumentTypes CFBundleURLTypes NSServices; do plutil -remove "$key" "$plist" 2>/dev/null; true; done &&
-    { xattr -cr "$tmp" 2>/dev/null; true; } &&
-    codesign --force --sign - "$tmp" >/dev/null 2>&1; then
-    rm -rf "$own" && mv "$tmp" "$own" || { rm -rf "$tmp"; return 1; }
-    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$own" >/dev/null 2>&1
-    print -r -- "$own"
-  else
+  for i in {1..40}; do mkdir "$lock" 2>/dev/null && { got=1; break; }; sleep 0.05; done
+  [ -n "$got" ] || { rmdir "$lock" 2>/dev/null; mkdir "$lock" 2>/dev/null && got=1; }
+  {
+    if [ "$(plutil -extract AgVimMadeFrom raw "$own/Contents/Info.plist" 2>/dev/null)" = "$made_from" ] &&
+      cmp -s "$icon" "$own/Contents/Resources/AgVim.icns" || pgrep -qf "$own/Contents/MacOS/"; then
+      [ -d "$own" ] && print -r -- "$own"
+      return
+    fi
     rm -rf "$tmp"
-    return 1
-  fi
+    plist="$tmp/Contents/Info.plist"
+    if { cp -cR "$kitty" "$tmp" 2>/dev/null || { rm -rf "$tmp" && cp -R "$kitty" "$tmp"; }; } &&
+      cp "$icon" "$tmp/Contents/Resources/AgVim.icns" 2>/dev/null &&
+      plutil -replace CFBundleName -string AgVim "$plist" &&
+      plutil -replace CFBundleDisplayName -string AgVim "$plist" &&
+      plutil -replace CFBundleIdentifier -string io.github.robertsolves.agvim.kitty "$plist" &&
+      plutil -replace CFBundleIconFile -string AgVim.icns "$plist" &&
+      plutil -replace AgVimMadeFrom -string "$made_from" "$plist" &&
+      for key in CFBundleDocumentTypes CFBundleURLTypes NSServices; do plutil -remove "$key" "$plist" 2>/dev/null; true; done &&
+      { xattr -cr "$tmp" 2>/dev/null; true; } &&
+      codesign --force --sign - "$tmp" >/dev/null 2>&1; then
+      rm -rf "$own" && mv "$tmp" "$own" || { rm -rf "$tmp"; return 1; }
+      /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$own" >/dev/null 2>&1
+      print -r -- "$own"
+    else
+      rm -rf "$tmp"
+      return 1
+    fi
+  } always {
+    [ -z "$got" ] || rmdir "$lock" 2>/dev/null
+  }
 }
 
 font="JetBrainsMono Nerd Font"

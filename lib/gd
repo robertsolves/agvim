@@ -2,4 +2,9 @@
 # agvim diff [rev]: show every git change in this repo, side by side, then quit.
 # No rev = uncommitted changes; main = everything since main; or HEAD~3.
 # q or Alt-g closes it. Also on tmux prefix g (as a popup).
-exec nvim --cmd 'let g:diff_only = 1' -c 'nnoremap q <cmd>qall!<cr>' -c "DiffviewOpen $*"
+if [ $# -gt 0 ]; then
+  AGVIM_DIFF_ARGS="${(j:\x1f:)@}" exec nvim --cmd 'let g:diff_only = 1' -c 'nnoremap q <cmd>qall!<cr>' \
+    -c 'lua vim.cmd({ cmd = "DiffviewOpen", args = vim.split(vim.env.AGVIM_DIFF_ARGS, "\x1f", { plain = true }) })'
+else
+  exec nvim --cmd 'let g:diff_only = 1' -c 'nnoremap q <cmd>qall!<cr>' -c 'DiffviewOpen'
+fi

@@ -21,21 +21,31 @@ print -r -- "password), then kitty, git, Neovim, tmux, lazygit and the other bas
 print -r -- ""
 
 if [ ! -f "$dir/install.sh" ]; then
-  ditto "$payload" "$dir" || stop "couldn't copy its files to $dir."
-  xattr -dr com.apple.quarantine "$dir" 2>/dev/null
+  tmp="${dir}.tmp.$$"
+  rm -rf "$tmp"
+  mkdir -p "${dir:h}"
+  ditto "$payload" "$tmp" || { rm -rf "$tmp"; stop "couldn't copy its files to $dir."; }
+  xattr -dr com.apple.quarantine "$tmp" 2>/dev/null
+  mv "$tmp" "$dir" || { rm -rf "$tmp"; stop "couldn't move its files to $dir."; }
 fi
 
 AGVIM_NO_LAUNCH=1 "$dir/install.sh" ${=AGVIM_INSTALL_ARGS} || stop "install.sh failed. See above."
 
 # Git is here for sure now. A clone, so agvim update works, if GitHub can be reached.
-if [ ! -d "$dir/.git" ]; then
+if [ ! -e "$dir/.git" ]; then
   git -C "$dir" init -q -b main
   git -C "$dir" remote add origin "$url"
-  if git -C "$dir" fetch -q origin main --tags 2>/dev/null; then
+  if perl -e 'alarm 20; exec @ARGV' git -C "$dir" fetch -q origin main --tags 2>/dev/null; then
     # The newest release, like auto-update; main only while there are none.
     latest="$(git -C "$dir" tag -l 'v*.*.*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)"
-    git -C "$dir" reset -q --hard "${latest:-origin/main}"
-    git -C "$dir" branch -q -u origin/main 2>/dev/null
+    if git -C "$dir" reset -q --hard "${latest:-origin/main}"; then
+      git -C "$dir" branch -q -u origin/main 2>/dev/null
+      # Re-run install.sh so tools, plugins, keys and Finder match the fetched release.
+      AGVIM_NO_LAUNCH=1 "$dir/install.sh" ${=AGVIM_INSTALL_ARGS} || print -r -- "Couldn't finish updating to ${latest:-latest}: run agvim update later."
+    else
+      rm -rf "$dir/.git"
+      print -r -- "Couldn't switch to the newest version: using the version in this app."
+    fi
   else
     # No half-made clone left behind: the next launch tries again.
     rm -rf "$dir/.git"

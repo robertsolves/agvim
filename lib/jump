@@ -30,7 +30,7 @@ case "$1" in
     p="$(tmux show-options -qv -t "=$here:" @parent)"
     p="${p:-$here}"
     ;;
-  *) p="$(bar display -p -c "$client" '#{window_name}')" ;;
+  wt | rename-project) p="$(bar display -p -c "$client" '#{window_name}')" ;;
 esac
 
 # The session of your tmux shown in project $p's tab of the bar (lib/worktree shown_in).
@@ -67,9 +67,11 @@ case "$1" in
   first)
     # With ten or more, 1 could be the start of 12: wait as long as tmux waits for
     # a second digit (repeat-time), and go only if none came.
+    local seq=$(( $(tmux show -gv @jump-seq 2>/dev/null || print 0) + 1 ))
+    tmux set -g @jump-seq "$seq"
     if [ "$(count "$2")" -ge $(($3 * 10)) ]; then
       sleep $(($(tmux show -gv repeat-time) / 1000.0))
-      [ "$(tmux show -gv @jump)" = "$3" ] || exit 0
+      [ "$(tmux show -gv @jump-seq)" = "$seq" ] && [ "$(tmux show -gv @jump)" = "$3" ] || exit 0
     fi
     go "$2" "$3"
     ;;

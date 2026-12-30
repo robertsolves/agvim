@@ -89,11 +89,19 @@ function M.rename()
     vim.notify("Renaming tabs needs tmux: open it with agvim.", vim.log.levels.WARN)
     return
   end
-  local old = vim.trim(vim.fn.system { "tmux", "display-message", "-p", "#{window_name}" })
+  local target = vim.env.TMUX_PANE and { "-t", vim.env.TMUX_PANE } or {}
+  local query = vim.list_extend({ "tmux", "display-message", "-p" }, target)
+  table.insert(query, "#{window_name}")
+  local old = vim.trim(vim.fn.system(query))
   vim.ui.input({ prompt = "Rename " .. old .. ": " }, function(name)
     if name and name ~= "" then
-      tmux { "rename-window", "--", name }
-      tmux { "set-option", "-w", "@named", "1" }
+      local clean = name:gsub("[\t\r\n]", " ")
+      local args = { "rename-window" }
+      vim.list_extend(args, target)
+      vim.list_extend(args, { "--", clean, ";", "set-option", "-w" })
+      vim.list_extend(args, target)
+      vim.list_extend(args, { "@named", "1" })
+      tmux(args)
     end
   end)
 end

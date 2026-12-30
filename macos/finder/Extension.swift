@@ -27,18 +27,25 @@ final class FinderExtension: FIFinderSync {
     return menu
   }
 
+  private var copyIconCache: [Bool: NSImage] = [:]
+
   /// Finder draws an extension's images as they arrive, ignoring template images, so an
-  /// icon is coloured here each time the menu opens: white on dark menus, black on light.
+  /// icon is coloured here (cached per appearance): white on dark menus, black on light.
   private func themed(_ image: NSImage?) -> NSImage? {
-    guard let image, image.size.width > 0, image.size.height > 0,
+    guard let image, image.size.width > 0, image.size.height > 0 else { return image }
+    let dark: Bool
+    if let match = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) {
+      dark = match == .darkAqua
+    } else {
+      dark = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?["AppleInterfaceStyle"] as? String == "Dark"
+    }
+    if let cached = copyIconCache[dark] { return cached }
+    guard
       let rep = NSBitmapImageRep(
         bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4,
         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
       let context = NSGraphicsContext(bitmapImageRep: rep)
     else { return image }
-    let dark =
-      UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
-      || NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     let bounds = NSRect(x: 0, y: 0, width: 32, height: 32)
     let scale = min(32 / image.size.width, 32 / image.size.height)
     let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
@@ -50,6 +57,7 @@ final class FinderExtension: FIFinderSync {
     NSGraphicsContext.restoreGraphicsState()
     let themed = NSImage(size: NSSize(width: 16, height: 16))
     themed.addRepresentation(rep)
+    copyIconCache[dark] = themed
     return themed
   }
 
@@ -66,11 +74,11 @@ final class FinderExtension: FIFinderSync {
     pasteboard.setString(directories.joined(separator: "\n"), forType: .string)
   }
 
-  /// A folder gives its own path and a file gives its parent folder.
+  /// A folder gives its own path; a file or macOS package bundle gives its parent folder.
   private func directoryPath(of url: URL) -> String {
     // The sandbox can refuse the lookup, so fall back to the URL's trailing slash.
-    let values = try? url.resourceValues(forKeys: [.isDirectoryKey])
-    let isDirectory = values?.isDirectory ?? url.hasDirectoryPath
+    let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+    let isDirectory = (values?.isDirectory ?? url.hasDirectoryPath) && !(values?.isPackage ?? false)
     return isDirectory ? url.path : url.deletingLastPathComponent().path
   }
 

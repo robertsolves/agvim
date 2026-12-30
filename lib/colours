@@ -48,7 +48,7 @@ case "$1" in
     for n in "${order[@]:0:12}"; do
       (( ${used[(Ie)$n]} )) || { pick="$n"; break; }
     done
-    [ -n "$pick" ] || pick="${order[$(( (${#used} - 1) % 12 + 1 ))]}"
+    [ -n "$pick" ] || pick="${order[$(( ${#used} % 12 + 1 ))]}"
     apply "$2" "$3" "$pick"
     ;;
   keep)
@@ -70,8 +70,12 @@ case "$1" in
     sleep 0.3
     keys=(0 1 2 3 4 5 6 7 8 9 a b c d e f)
     items=()
+    local fmt='#{@c0}'
+    for n in {1..15}; do fmt+="	#{@c$n}"; done
+    local all_hex="$(srv "$2" display-message -p "$fmt")"
+    local hexes=("${(@ps:\t:)all_hex}")
     for n in {0..15}; do
-      hex="$(srv "$2" show-options -gqv "@c$n")"
+      hex="$hexes[$((n + 1))]"
       key="$keys[$((n + 1))]"
       items+=("#[fg=${hex:-default}]●#[default] ${names[$((n + 1))]}" "$key" "run-shell -b '~/.local/bin/agvim _colours set $2 $4 $n >/dev/null 2>&1; true'")
     done
@@ -80,22 +84,40 @@ case "$1" in
   theme)
     shift
     [ $# -eq 16 ] || exit 0
-    changed=0
-    for server in work bar; do
-      for n in {0..15}; do
-        hex="${@[$((n + 1))]}"
-        [[ "$hex" =~ '^#[0-9a-fA-F]{6}$' ]] || continue
-        [ "$(srv $server show-options -gqv "@c$n")" = "$hex" ] && continue
-        srv $server set-option -g "@c$n" "$hex"
-        changed=1
-      done
+    local fmt='#{@c0}'
+    for n in {1..15}; do fmt+="	#{@c$n}"; done
+    typeset -a valid_hex=()
+    for n in {0..15}; do
+      hex="${@[$((n + 1))]}"
+      if [[ "$hex" =~ '^#[0-9a-fA-F]{6}$' ]]; then
+        valid_hex+=("$hex")
+      else
+        valid_hex+=("")
+      fi
     done
-    [ "$changed" = 1 ] || exit 0
-    # Every tab follows the new colours.
     for server in work bar; do
-      srv $server list-windows -a -F '#{window_id}	#{@colour}' | while IFS=$'\t' read -r win n; do
-        [ -n "$n" ] && apply $server "$win" "$n"
+      local cur_all="$(srv $server display-message -p "$fmt" 2>/dev/null)" || continue
+      local cur_hexes=("${(@ps:\t:)cur_all}")
+      local -a set_cmds=()
+      for n in {0..15}; do
+        hex="$valid_hex[$((n + 1))]"
+        [ -n "$hex" ] || continue
+        [ "$cur_hexes[$((n + 1))]" = "$hex" ] && continue
+        (( $#set_cmds )) && set_cmds+=(\;)
+        set_cmds+=(set-option -g "@c$n" "$hex")
+        cur_hexes[$((n + 1))]="$hex"
       done
+      (( $#set_cmds )) || continue
+      srv $server "${set_cmds[@]}"
+      # Every tab follows the new colours in one batched tmux call.
+      local -a tab_cmds=()
+      while IFS=$'\t' read -r win n; do
+        [ -n "$n" ] || continue
+        hex="$cur_hexes[$((n + 1))]"
+        (( $#tab_cmds )) && tab_cmds+=(\;)
+        tab_cmds+=(set-option -w -t "$win" @fg "${hex:-default}")
+      done < <(srv $server list-windows -a -F '#{window_id}	#{@colour}' 2>/dev/null)
+      (( $#tab_cmds )) && srv $server "${tab_cmds[@]}"
     done
     ;;
 esac

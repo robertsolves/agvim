@@ -5,7 +5,7 @@ return {
   -- dismisses. Choose the source with `agvim ai`.
   {
     "zbirenbaum/copilot.lua",
-    cond = ai.is_copilot(),
+    cond = ai.is_copilot() and not vim.g.diff_only,
     cmd = "Copilot",
     event = "InsertEnter",
     opts = ai.copilot_opts,
@@ -13,7 +13,7 @@ return {
 
   {
     "milanglacier/minuet-ai.nvim",
-    cond = ai.is_minuet(),
+    cond = ai.is_minuet() and not vim.g.diff_only,
     -- Before the file loads: it turns itself on for a buffer when its filetype is set.
     event = { "BufReadPre", "BufNewFile" },
     dependencies = { "nvim-lua/plenary.nvim" },

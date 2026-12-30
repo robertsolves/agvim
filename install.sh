@@ -29,7 +29,17 @@ for arg in "$@"; do
     --no-brew) BREW=0 ;;
     --no-tools) TOOLS=0 ;;
     -h | --help)
-      sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+      cat <<'EOF'
+Sets up agvim on a Mac: projects as tabs in any terminal, each a tmux session
+with Neovim, shells and agents as tabs; the `agvim` command and Finder's
+"New AgVim Project" and "Add to AgVim Project". Run `agvim` in any terminal
+to use it. uninstall.sh removes it all.
+
+  ./install.sh [--no-brew] [--no-tools]
+
+  --no-brew   skip Homebrew packages (install them yourself, see Brewfile)
+  --no-tools  skip the headless Neovim plugin and parser install
+EOF
       exit 0
       ;;
     *)
@@ -66,7 +76,7 @@ REPO="$here"
 "$REPO/lib/banner"
 # A first install ends by opening AgVim. Installing again only updates.
 FRESH=0
-[ -e "$HOME/.local/bin/agvim" ] || FRESH=1
+[ -e "$HOME/.local/bin/agvim" ] || [ -L "$HOME/.local/bin/agvim" ] || FRESH=1
 
 # Links $2 to $1. Whatever was at $2 before is moved aside, not deleted.
 link() {
@@ -85,6 +95,14 @@ link() {
 }
 
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+
+# Migrate legacy config folder before Homebrew step can create ~/.config/agvim.
+for old in agent-workspace agentnv; do
+  if [ -d "$HOME/.config/$old" ] && [ ! -e "$HOME/.config/agvim" ]; then
+    mv "$HOME/.config/$old" "$HOME/.config/agvim"
+    note "moved ~/.config/$old to ~/.config/agvim"
+  fi
+done
 
 step "Homebrew packages"
 if [ "$BREW" = 1 ]; then
@@ -134,7 +152,8 @@ for conf in agent-workspace launch-actions startup-session; do
 done
 kitty_conf="$HOME/.config/kitty/kitty.conf"
 if [ -f "$kitty_conf" ] && grep -qx 'include agent-workspace.conf' "$kitty_conf"; then
-  sed -i '' -e '/^# agent-workspace (/d' -e '/^include agent-workspace\.conf$/d' "$kitty_conf"
+  rest="$(awk '!/^# agent-workspace \(/ && $0 != "include agent-workspace.conf"' "$kitty_conf")"
+  if [ -n "$rest" ]; then printf '%s\n' "$rest" >"$kitty_conf"; else : >"$kitty_conf"; fi
   note "removed the agent-workspace include from $kitty_conf"
 fi
 
@@ -181,6 +200,9 @@ done
 # So `agvim` works in a new terminal, whatever PATH this one has. uninstall.sh removes
 # the line. Appended: your own folders stay first.
 if ! grep -qs -e '# agvim$' -e '\.local/bin' "$HOME/.zshrc"; then
+  if [ -s "$HOME/.zshrc" ] && [ -n "$(tail -c 1 "$HOME/.zshrc")" ]; then
+    printf '\n' >>"$HOME/.zshrc"
+  fi
   # shellcheck disable=SC2016 # written as is, for .zshrc to expand
   printf 'export PATH="$PATH:$HOME/.local/bin" # agvim\n' >>"$HOME/.zshrc"
   note "added ~/.local/bin to your PATH in ~/.zshrc"
@@ -202,7 +224,7 @@ fi
 step "The AgVim app and its icon on your Desktop"
 # Downloaded, it's in /Applications already. Otherwise build it from this repo.
 app=/Applications/AgVim.app
-if [ ! -d "$app" ]; then
+if [ "${AGVIM_NO_SYSTEM:-0}" = 1 ] || [ ! -d "$app" ]; then
   app="$HOME/Applications/AgVim.app"
   if "$REPO/macos/bundle.sh" --app-only >/dev/null 2>&1; then
     mkdir -p "$HOME/Applications"
@@ -230,6 +252,7 @@ if [ "$TOOLS" = 1 ]; then
   # on macOS 26 makes venvs without pip (platform.mac_ver() is empty), so put an
   # older working Python first just for this.
   shim="$(mktemp -d)"
+  trap 'rm -rf "$shim"' EXIT
   if ! python3 -c 'import platform, sys; sys.exit(0 if platform.mac_ver()[0] else 1)' 2>/dev/null; then
     for v in 3.14 3.13 3.12; do
       if command -v "python$v" >/dev/null; then
@@ -249,6 +272,7 @@ if [ "$TOOLS" = 1 ]; then
     nvim --headless +MasonToolsUpdateSync +qa
   fi
   rm -rf "$shim"
+  trap - EXIT
   note "done"
 else
   note "skipped (--no-tools). They install on Neovim's first start instead."

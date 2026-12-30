@@ -26,15 +26,11 @@ local servers = {
     before_init = function(_, config)
       local python = config.root_dir and config.root_dir .. "/.venv/bin/python"
       if python and vim.uv.fs_stat(python) then
-        config.settings.python = { pythonPath = python }
+        config.settings.python = vim.tbl_deep_extend("force", config.settings.python or {}, { pythonPath = python })
       end
     end,
   },
-  ruff = {
-    on_attach = function(client)
-      client.server_capabilities.hoverProvider = false
-    end,
-  },
+  ruff = {},
 
   -- TypeScript / JavaScript.
   vtsls = {},
@@ -73,16 +69,21 @@ local servers = {
   -- Config and docs.
   jsonls = {
     before_init = function(_, config)
-      config.settings.json.schemas = require("schemastore").json.schemas()
-      -- VS Code's own JSONC files allow trailing commas.
-      table.insert(config.settings.json.schemas, {
-        fileMatch = { ".vscode/*.json", "*.code-workspace" },
-        schema = { allowTrailingCommas = true },
-      })
+      config.settings.json.schemas = require("schemastore").json.schemas {
+        extra = {
+          -- VS Code's own JSONC files allow trailing commas.
+          {
+            fileMatch = { ".vscode/*.json", "*.code-workspace" },
+            schema = { allowTrailingCommas = true },
+          },
+        },
+      }
     end,
     settings = { json = { validate = { enable = true } } },
   },
   yamlls = {
+    -- docker-compose files are handled by docker_compose_language_service.
+    filetypes = { "yaml", "yaml.gitlab", "yaml.helm-values" },
     before_init = function(_, config)
       config.settings.yaml.schemas = require("schemastore").yaml.schemas()
     end,
@@ -127,6 +128,17 @@ for name, config in pairs(servers) do
   vim.lsp.enable(name)
 end
 
+-- Let basedpyright handle hover in Python buffers (don't override wildcard on_attach).
+vim.api.nvim_create_autocmd("LspAttach", {
+  group = vim.api.nvim_create_augroup("AgvimRuffNoHover", { clear = true }),
+  callback = function(args)
+    local client = vim.lsp.get_client_by_id(args.data.client_id)
+    if client and client.name == "ruff" then
+      client.server_capabilities.hoverProvider = false
+    end
+  end,
+})
+
 -- Points sourcekit-lsp at the Xcode workspace of the ios/ or macos/ folder you're
 -- in (needs `brew install xcode-build-server` and one Xcode or `flutter build ios`
 -- build). Writes buildServer.json there; add it to the project's git ignores.
@@ -143,20 +155,23 @@ vim.api.nvim_create_user_command("XcodeBuildServer", function()
     return
   end
   local dir = vim.fs.dirname(workspace)
-  local result = vim
-    .system({
+  vim.system(
+    {
       "xcode-build-server",
       "config",
       "-workspace",
       vim.fs.basename(workspace),
       "-scheme",
       "Runner",
-    }, { cwd = dir, text = true })
-    :wait()
-  if result.code ~= 0 then
-    vim.notify(result.stderr, vim.log.levels.ERROR)
-    return
-  end
-  vim.notify("Wrote " .. dir .. "/buildServer.json; restarting sourcekit")
-  vim.cmd "lsp restart sourcekit"
+    },
+    { cwd = dir, text = true },
+    vim.schedule_wrap(function(result)
+      if result.code ~= 0 then
+        vim.notify(result.stderr or "xcode-build-server failed", vim.log.levels.ERROR)
+        return
+      end
+      vim.notify("Wrote " .. dir .. "/buildServer.json; restarting sourcekit")
+      vim.cmd "lsp restart sourcekit"
+    end)
+  )
 end, { desc = "Configure sourcekit-lsp for this Xcode workspace (scheme Runner)" })

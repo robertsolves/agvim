@@ -26,10 +26,26 @@ vim.fn.sign_define("DapBreakpointRejected", { text = "○", texthl = "Diagnostic
 vim.fn.sign_define("DapStopped", { text = "▶", texthl = "DiagnosticWarn", linehl = "Visual" })
 
 --------------------------------------------------------------------------------
--- Python: debugpy from Mason; the program runs in the project's .venv if found.
+-- Python: debugpy from Mason; loaded lazily on first Python file.
 --------------------------------------------------------------------------------
 
-require("dap-python").setup(vim.fn.stdpath "data" .. "/mason/packages/debugpy/venv/bin/python")
+local python_setup_done = false
+local function setup_python_dap()
+  if python_setup_done then
+    return
+  end
+  python_setup_done = true
+  require("dap-python").setup(vim.fn.stdpath "data" .. "/mason/packages/debugpy/venv/bin/python")
+end
+if vim.bo.filetype == "python" then
+  setup_python_dap()
+else
+  vim.api.nvim_create_autocmd("FileType", {
+    pattern = "python",
+    once = true,
+    callback = setup_python_dap,
+  })
+end
 
 --------------------------------------------------------------------------------
 -- JavaScript / TypeScript: js-debug from Mason. Node 22.18+ runs .ts directly.
@@ -67,11 +83,21 @@ end
 -- which name a `target` and `configuration` instead of a program path.
 --------------------------------------------------------------------------------
 
-local lldb_dap = vim.trim(vim.fn.system { "xcrun", "-f", "lldb-dap" })
-if vim.v.shell_error ~= 0 or lldb_dap == "" then
-  lldb_dap = "lldb-dap"
+local lldb_dap
+local function resolve_lldb_dap()
+  if not lldb_dap then
+    local found = vim.trim(vim.fn.system { "xcrun", "-f", "lldb-dap" })
+    if vim.v.shell_error ~= 0 or found == "" then
+      found = "lldb-dap"
+    end
+    lldb_dap = found
+  end
+  return lldb_dap
 end
-dap.adapters.lldb = { type = "executable", command = lldb_dap, name = "lldb" }
+
+dap.adapters.lldb = function(callback, _)
+  callback { type = "executable", command = resolve_lldb_dap(), name = "lldb" }
+end
 
 dap.adapters.swift = function(callback, config)
   local cwd = vim.fn.getcwd()
@@ -83,10 +109,13 @@ dap.adapters.swift = function(callback, config)
     { cwd = cwd, text = true },
     vim.schedule_wrap(function(result)
       if result.code ~= 0 then
-        vim.notify(result.stdout .. result.stderr, vim.log.levels.ERROR)
+        vim.notify((result.stdout or "") .. (result.stderr or ""), vim.log.levels.ERROR)
         return
       end
-      callback(vim.tbl_extend("force", dap.adapters.lldb, {
+      callback {
+        type = "executable",
+        command = resolve_lldb_dap(),
+        name = "lldb",
         enrich_config = function(launch, on_config)
           launch = vim.deepcopy(launch)
           launch.program = cwd .. "/.build/" .. build_config .. "/" .. product
@@ -94,7 +123,7 @@ dap.adapters.swift = function(callback, config)
           launch.target, launch.configuration, launch.preLaunchTask = nil, nil, nil
           on_config(launch)
         end,
-      }))
+      }
     end)
   )
 end

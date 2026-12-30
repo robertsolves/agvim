@@ -31,6 +31,26 @@ bar() { command tmux -L projects "$@"; }
 zmodload zsh/datetime
 self="${0:A}" # a function's own $0 is its name
 config=~/.config/agvim/pause
+guard_dir="${TMUX_TMPDIR:-/tmp}/agvim-pause-$UID"
+
+guard_lock() {
+  local i
+  mkdir -p "$guard_dir"
+  for i in {1..30}; do
+    mkdir "$guard_dir/.lock" 2>/dev/null && return 0
+    sleep 0.05
+  done
+  rmdir "$guard_dir/.lock" 2>/dev/null
+  mkdir "$guard_dir/.lock" 2>/dev/null
+}
+
+guard_unlock() {
+  rmdir "$guard_dir/.lock" 2>/dev/null
+}
+
+is_guard_pid() {
+  [ -n "$1" ] && [[ "$(ps -o args= -p "$1" 2>/dev/null)" == *"pause guard "* ]]
+}
 
 # "off", or how many seconds out of sight before a tab is paused.
 setting() {
@@ -71,17 +91,29 @@ shown() {
 
 # Continues pane $1, paused as $2: its guard's pid, then the stopped ones.
 resume_pane() {
-  local parts=(${=2})
+  local parts=(${=2}) gpid=""
   (( $#parts > 1 )) && kill -CONT ${parts[2,-1]} 2>/dev/null
-  # The guard, only if that pid still is one: a pid can be someone else's by now.
-  [[ "$(ps -o args= -p "$parts[1]" 2>/dev/null)" == *"pause guard "* ]] && kill "$parts[1]" 2>/dev/null
   tmux set-option -pu -t "$1" @paused 2>/dev/null
   tmux set-option -pu -t "$1" @pause-at 2>/dev/null
+  local -a rem=()
+  if guard_lock; then
+    rm -f "$guard_dir/${1#%}"
+    rem=("$guard_dir"/<->(N.))
+    if (( ! $#rem )); then
+      [ -f "$guard_dir/.pid" ] && gpid="$(<"$guard_dir/.pid")"
+      [ -n "$gpid" ] || gpid="$parts[1]"
+      is_guard_pid "$gpid" && kill "$gpid" 2>/dev/null
+      rm -f "$guard_dir/.pid"
+    fi
+    guard_unlock
+  else
+    rm -f "$guard_dir/${1#%}"
+  fi
 }
 
 # Pauses the Neovim of a pane, if it can be. Fails when it's busy or not one to pause.
 try_pause() { # pane, tty, the pane's own pid, Neovim's server
-  local pane="$1" tty="$2" root="$3" server="$4" found tui pids
+  local pane="$1" tty="$2" root="$3" server="$4" found tui pids gpid=""
   # The Neovim in front on that terminal, and whether it's a shell's job (a process
   # group of its own): that one is left alone.
   found="$(ps -t "${tty#/dev/}" -o pid=,pgid=,stat=,comm= 2>/dev/null | awk '
@@ -101,10 +133,24 @@ try_pause() { # pane, tty, the pane's own pid, Neovim's server
     END { mine[r] = 1; printf "%s", r
           do { more = 0; for (p in up) if (!(p in mine) && (up[p] in mine)) { mine[p] = 1; more = 1; printf " %s", p } } while (more) }')})
   kill -STOP $pids 2>/dev/null # (one that has just ended fails it; the rest are stopped)
-  # The guard, in a session of its own: nothing that ends with the bar or a terminal
-  # takes it along.
-  perl -MPOSIX -e 'setsid(); exec @ARGV' "$self" guard "$root" $pids </dev/null >/dev/null 2>&1 &!
-  tmux set-option -p -t "$pane" @paused "$! $pids" 2>/dev/null
+  # One shared guard per tmux server, in a session of its own: nothing that ends with
+  # the bar or a terminal takes it along.
+  if guard_lock; then
+    print -r -- "$root $pids" >"$guard_dir/${pane#%}"
+    [ -f "$guard_dir/.pid" ] && gpid="$(<"$guard_dir/.pid")"
+    if ! is_guard_pid "$gpid"; then
+      perl -MPOSIX -e 'setsid(); exec @ARGV' "$self" guard "$guard_dir" </dev/null >/dev/null 2>&1 &!
+      gpid="$!"
+      print -r -- "$gpid" >"$guard_dir/.pid"
+    fi
+    guard_unlock
+  else
+    mkdir -p "$guard_dir"
+    print -r -- "$root $pids" >"$guard_dir/${pane#%}"
+    perl -MPOSIX -e 'setsid(); exec @ARGV' "$self" guard "$guard_dir" </dev/null >/dev/null 2>&1 &!
+    gpid="$!"
+  fi
+  tmux set-option -p -t "$pane" @paused "$gpid $pids" 2>/dev/null
   return 0
 }
 
@@ -176,16 +222,51 @@ case "$1" in
     done
     ;;
   guard)
-    # For as long as the tab's shell ($2) is there. Gone with these still stopped, they
-    # are continued, so they see their terminal has closed and end.
+    # Single shared guard for all paused tabs in this tmux server. Each entry file
+    # holds "<shell-root-pid> <stopped-pids...>". When a tab's shell goes away, its
+    # stopped processes are continued so they see their terminal closed and exit.
     trap '' HUP
-    shift
-    root="$1"
-    shift
-    # Two seconds at a time, without starting a sleep each time where zsh can.
+    guard_dir="$2"
     if zmodload zsh/zselect 2>/dev/null; then nap() { zselect -t 200; true; }; else nap() { sleep 2; }; fi
-    while kill -0 "$root" 2>/dev/null; do nap; done
-    kill -CONT "$@" 2>/dev/null
+    while true; do
+      entries=("$guard_dir"/<->(N.))
+      if (( ! $#entries )); then
+        if guard_lock; then
+          entries=("$guard_dir"/<->(N.))
+          if (( ! $#entries )); then
+            rm -f "$guard_dir/.pid"
+            guard_unlock
+            exit 0
+          fi
+          guard_unlock
+        else
+          exit 0
+        fi
+      fi
+      for f in "${entries[@]}"; do
+        [ -r "$f" ] || continue
+        line="$(<"$f")"
+        parts=(${=line})
+        (( $#parts >= 1 )) || { rm -f "$f"; continue; }
+        if ! kill -0 "$parts[1]" 2>/dev/null; then
+          (( $#parts > 1 )) && kill -CONT ${parts[2,-1]} 2>/dev/null
+          rm -f "$f"
+        fi
+      done
+      entries=("$guard_dir"/<->(N.))
+      if (( ! $#entries )); then
+        if guard_lock; then
+          entries=("$guard_dir"/<->(N.))
+          if (( ! $#entries )); then
+            rm -f "$guard_dir/.pid"
+            guard_unlock
+            exit 0
+          fi
+          guard_unlock
+        fi
+      fi
+      nap
+    done
     ;;
   "" | status | on | off | <1->)
     case "$1" in

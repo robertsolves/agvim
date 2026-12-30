@@ -55,7 +55,16 @@ local keys = {
 function M.copilot_opts()
   return {
     panel = { enabled = false },
-    filetypes = { ["*"] = true },
+    filetypes = {
+      ["*"] = true,
+      dotenv = false,
+      gitcommit = false,
+      gitrebase = false,
+      TelescopePrompt = false,
+      NvimTree = false,
+      help = false,
+      qf = false,
+    },
     -- Also while the completion menu is open, which is most of the time you're typing.
     suggestion = { enabled = true, auto_trigger = true, hide_during_completion = false, keymap = keys },
   }
@@ -95,7 +104,12 @@ function M.minuet_opts()
     n_completions = 1,
     provider_options = { [name] = options },
     -- Also while the completion menu is open, which is most of the time you're typing.
-    virtualtext = { auto_trigger_ft = { "*" }, keymap = keys, show_on_completion_menu = true },
+    virtualtext = {
+      auto_trigger_ft = { "*" },
+      auto_trigger_ignore_ft = { "dotenv", "gitcommit", "gitrebase", "TelescopePrompt", "NvimTree", "help", "qf" },
+      keymap = keys,
+      show_on_completion_menu = true,
+    },
   }
 end
 

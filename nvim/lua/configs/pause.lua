@@ -56,12 +56,22 @@ function M.busy()
       return 1
     end
   end
+  local livepreview = package.loaded["livepreview"]
+  if livepreview and livepreview.is_running then
+    local ok, running = pcall(livepreview.is_running)
+    if ok and running then
+      return 1
+    end
+  end
   return 0
 end
 
 local pane = vim.env.TMUX_PANE
-if pane and vim.env.TMUX and not vim.g.diff_only then
+if pane and vim.env.TMUX and not vim.env.NVIM and not vim.g.diff_only then
   local function tell()
+    if #vim.api.nvim_list_uis() == 0 then
+      return
+    end
     if vim.v.servername ~= "" then
       vim.system { "tmux", "set-option", "-p", "-t", pane, "@nvim-server", vim.v.servername }
     end

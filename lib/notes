@@ -54,13 +54,16 @@ toggle() {
   (( width < 30 )) && width=$((f[3] / 2 < 30 ? f[3] / 2 : 30))
   (( width > 70 )) && width=70
   # All in one go, so nothing sees the panel without its marks.
+  local new_pane
   tmux set-option -w -t "$win" @notes "$id" \; \
     set-option -w -t "$win" @main "$f[2]" \; \
-    set-option -wF -t "$win" @notes-layout '#{window_layout}' \; \
-    split-window -h -f -l "$width" -t "$f[2]" -c '#{pane_current_path}' \
-    "exec nvim -i NONE -u ${(q)repo}/nvim/notes.lua -- ${(q)file}" \; \
-    set-option -p @notes-pane 1 \; \
-    set-option -p window-style 'bg=#141518,fg=#e6e8eb' || tidy
+    set-option -wF -t "$win" @notes-layout '#{window_layout}' || { tidy; return 0; }
+  # Create detached (-d) so window-pane-changed cannot overwrite @main before @notes-pane is set.
+  new_pane="$(tmux split-window -d -h -f -l "$width" -P -F '#{pane_id}' -t "$f[2]" -c '#{pane_current_path}' \
+    "exec nvim -i NONE -u ${(q)repo}/nvim/notes.lua -- ${(q)file}")" || { tidy; return 0; }
+  tmux set-option -p -t "$new_pane" @notes-pane 1 \; \
+    set-option -p -t "$new_pane" window-style 'bg=#141518,fg=#e6e8eb' \; \
+    select-pane -t "$new_pane" || tidy
 }
 
 # Closes the panel ($3...) of tab $1, and lets tidy restore the panes as they were.
@@ -73,9 +76,15 @@ collapse() {
 }
 
 tidy() {
-  local line f file win main layout
+  local line f file win main layout any=""
+  local -a rows=()
   typeset -A notes others ids mains
-  for line in ${(f)"$(tmux list-panes -a -F '#{window_id}	#{pane_id}	#{?#{@notes-pane},1,-}	#{?#{@main},#{@main},-}	#{?#{@notes},#{@notes},-}')"}; do
+  rows=("${(@f)$(tmux list-panes -a -F '#{window_id}	#{pane_id}	#{?#{@notes-pane},1,-}	#{?#{@main},#{@main},-}	#{?#{@notes},#{@notes},-}	#{?#{||:#{@notes-pane},#{||:#{@main},#{@notes}}},1,0}')}")
+  for line in "${rows[@]}"; do
+    [[ "$line" == *$'\t'1 ]] && { any=1; break; }
+  done
+  [ -n "$any" ] || return 0
+  for line in "${rows[@]}"; do
     f=("${(@ps:\t:)line}")
     if [ "$f[3]" = 1 ]; then notes[$f[1]]="$f[2]"; else others[$f[1]]+=" $f[2]"; fi
     mains[$f[1]]="$f[4]" ids[$f[1]]="$f[5]"

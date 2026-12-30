@@ -15,34 +15,42 @@ url="$(get "url_$id")"
 [ -n "$url" ] || url="$(print -r -- "$row" | cut -f4)"
 model="$(get "model_$id")"
 [ -n "$model" ] || model="$(print -r -- "$row" | cut -f5)"
+esc_json() {
+  local s="${1//$'\r'/}"
+  s="${s//$'\n'/}"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  REPLY="$s"
+}
+esc_json "$model"; model_j="$REPLY"
 prompt='"messages":[{"role":"user","content":"Say ok"}]'
 case "$kind" in
   compatible | openai)
     [ "$url" != - ] || url=https://api.openai.com/v1/chat/completions
     header="Authorization: Bearer $key"
-    body="{\"model\":\"$model\",$prompt}"
+    body="{\"model\":\"$model_j\",$prompt}"
     ;;
   claude)
     [ "$url" != - ] || url=https://api.anthropic.com/v1/messages
     header="x-api-key: $key"
     extra='header = "anthropic-version: 2023-06-01"'
-    body="{\"model\":\"$model\",\"max_tokens\":5,$prompt}"
+    body="{\"model\":\"$model_j\",\"max_tokens\":5,$prompt}"
     ;;
   gemini)
     [ "$url" != - ] || url=https://generativelanguage.googleapis.com/v1beta/models
-    url="$url/${model}:generateContent"
+    url="${url%/}/${model}:generateContent"
     header="x-goog-api-key: $key"
     body='{"contents":[{"role":"user","parts":[{"text":"Say ok"}]}]}'
     ;;
   deepseek)
     [ "$url" != - ] || url=https://api.deepseek.com/beta/completions
     header="Authorization: Bearer $key"
-    body="{\"model\":\"$model\",\"prompt\":\"def \",\"max_tokens\":5}"
+    body="{\"model\":\"$model_j\",\"prompt\":\"def \",\"max_tokens\":5}"
     ;;
   codestral)
     [ "$url" != - ] || url=https://codestral.mistral.ai/v1/fim/completions
     header="Authorization: Bearer $key"
-    body="{\"model\":\"$model\",\"prompt\":\"def \",\"max_tokens\":5}"
+    body="{\"model\":\"$model_j\",\"prompt\":\"def \",\"max_tokens\":5}"
     ;;
   *)
     print -r -- "This source doesn't use a key."
@@ -51,7 +59,8 @@ case "$kind" in
 esac
 out="$(mktemp)"
 trap 'rm -f "$out"' EXIT
-code="$(printf 'header = "%s"\nheader = "content-type: application/json"\n%s\n' "$header" "$extra" |
+esc_json "$header"; header_e="$REPLY"
+code="$(printf 'header = "%s"\nheader = "content-type: application/json"\n%s\n' "$header_e" "$extra" |
   curl -sS -m 30 -o "$out" -w '%{http_code}' -K - -X POST -d "$body" "$url" 2>/dev/null)"
 message="$(sed -nE 's/.*"(message|detail|error)"[[:space:]]*:[[:space:]]*"([^"]*)".*/\2/p' "$out" | head -1 | cut -c1-160)"
 [ -z "$key" ] || message="${message//"$key"/...}"

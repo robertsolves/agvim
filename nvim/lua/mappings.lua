@@ -118,7 +118,10 @@ end, with_desc "Previous error", "[e")
 kmap({ "n", "v" }, "lsp_rename", vim.lsp.buf.rename, with_desc "Refactor a symbol", "<Leader>rs")
 
 -- Search and replace across the project with regex.
-kmap({ "n", "v" }, "search_replace", "<cmd>GrugFar<CR>", with_desc "Replace text using regex", "<Leader>rr")
+kmap("n", "search_replace", "<cmd>GrugFar<CR>", with_desc "Replace text using regex", "<Leader>rr")
+kmap("x", "search_replace", function()
+  require("grug-far").with_visual_selection()
+end, with_desc "Replace selected text using regex", "<Leader>rr")
 
 -- Code actions (quick fixes, imports, wrap widget, etc.).
 kmap({ "n", "v" }, "lsp_code_action", vim.lsp.buf.code_action, with_desc "Code action", "<Leader>ca")
@@ -144,45 +147,13 @@ kmap("n", "lsp_inlay_hints", function()
 end, with_desc "Toggle inlay hints", "<Leader>ih")
 
 --------------------------------------------------------------------------------
--- NVIM DAP Mappings (all DAP keys are configured in keys.conf and plugins/debug.lua)
---------------------------------------------------------------------------------
-
-local function dap(fn)
-  return function()
-    require("dap")[fn]()
-  end
-end
-
-kmap("n", "dap_step_into", dap "step_into", with_desc "Step into", "<Leader>dl")
-kmap("n", "dap_step_over", dap "step_over", with_desc "Step over", "<Leader>dj")
-kmap("n", "dap_step_out", dap "step_out", with_desc "Step out", "<Leader>dk")
-kmap("n", "dap_continue", dap "continue", with_desc "Continue", "<Leader>dc")
-kmap("n", "dap_breakpoint", dap "toggle_breakpoint", with_desc "Toggle breakpoint", "<Leader>db")
-kmap("n", "dap_breakpoint_cond", function()
-  local cond = vim.fn.input "Breakpoint condition: "
-  if cond ~= "" then
-    require("dap").set_breakpoint(cond)
-  end
-end, with_desc "Set conditional breakpoint", "<Leader>dd")
-kmap("n", "dap_terminate", dap "terminate", with_desc "Terminate debugger", "<Leader>de")
-kmap("n", "dap_run_last", dap "run_last", with_desc "Run last session", "<Leader>dr")
-kmap("n", "dap_ui", function()
-  require "dap"
-  require("dapui").toggle()
-end, with_desc "Toggle debugger UI", "<Leader>du")
-kmap({ "n", "v" }, "dap_eval", function()
-  require "dap"
-  require("dapui").eval()
-end, with_desc "Evaluate expression", "<Leader>dh")
-
---------------------------------------------------------------------------------
 -- Git Mappings
 --------------------------------------------------------------------------------
 
 kmap("n", "git_preview_hunk", "<cmd>Gitsigns preview_hunk<CR>", with_desc "Preview hunk", "<Leader>gh")
 kmap("n", "git_blame_line", "<cmd>Gitsigns blame_line<CR>", with_desc "Blame line", "<Leader>gb")
-kmap("n", "git_next_hunk", "<cmd>Gitsigns next_hunk<CR>", with_desc "Next hunk", "]h")
-kmap("n", "git_prev_hunk", "<cmd>Gitsigns prev_hunk<CR>", with_desc "Previous hunk", "[h")
+kmap("n", "git_next_hunk", "<cmd>Gitsigns nav_hunk next<CR>", with_desc "Next hunk", "]h")
+kmap("n", "git_prev_hunk", "<cmd>Gitsigns nav_hunk prev<CR>", with_desc "Previous hunk", "[h")
 kmap("n", "git_stage_hunk", "<cmd>Gitsigns stage_hunk<CR>", with_desc "Stage hunk", "<Leader>gs")
 kmap("n", "git_reset_hunk", "<cmd>Gitsigns reset_hunk<CR>", with_desc "Undo hunk (discard change)", "<Leader>gu")
 kmap("n", "git_word_diff", "<cmd>Gitsigns toggle_word_diff<CR>", with_desc "Toggle word-level diff", "<Leader>gw")

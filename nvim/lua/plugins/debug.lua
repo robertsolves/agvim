@@ -59,6 +59,44 @@ return {
         desc = "Debug: step out",
         fallback = "<Leader>dk Shift-F11",
       },
+      {
+        "dap_breakpoint_cond",
+        function()
+          local cond = vim.fn.input "Breakpoint condition: "
+          if cond ~= "" then
+            require("dap").set_breakpoint(cond)
+          end
+        end,
+        desc = "Debug: conditional breakpoint",
+        fallback = "<Leader>dd",
+      },
+      {
+        "dap_run_last",
+        function()
+          require("dap").run_last()
+        end,
+        desc = "Debug: run last session",
+        fallback = "<Leader>dr",
+      },
+      {
+        "dap_ui",
+        function()
+          require "dap"
+          require("dapui").toggle()
+        end,
+        desc = "Debug: toggle UI",
+        fallback = "<Leader>du",
+      },
+      {
+        "dap_eval",
+        function()
+          require "dap"
+          require("dapui").eval()
+        end,
+        mode = { "n", "v" },
+        desc = "Debug: evaluate expression",
+        fallback = "<Leader>dh",
+      },
     },
     config = function()
       require "configs.dap"

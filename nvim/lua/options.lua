@@ -10,9 +10,9 @@ o.cursorline = true
 o.cursorlineopt = "number" -- Highlight only the cursor line's number
 o.signcolumn = "yes" -- Stop the text jumping when diagnostics appear
 o.scrolloff = 8
-o.updatetime = 250
+o.updatetime = 500
 o.confirm = true -- Ask instead of failing on :q with unsaved changes
-o.scrollback = 100000 -- Long terminal history for agent sessions
+o.scrollback = 10000 -- Terminal history for in-Neovim terminals (tmux keeps its own)
 
 -- Colour swatches next to colour values (Flutter Colors, CSS), from the LSP.
 vim.lsp.document_color.enable(true)

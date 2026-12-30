@@ -3,17 +3,26 @@ require "nvchad.autocmds"
 local autocmd = vim.api.nvim_create_autocmd
 
 -- nvim-treesitter's main branch only installs parsers; Neovim itself highlights,
--- so start it for every buffer that has a parser.
+-- so start it for every normal-sized buffer that has a parser.
 autocmd("FileType", {
   callback = function(args)
+    local name = vim.api.nvim_buf_get_name(args.buf)
+    if name ~= "" then
+      local stat = vim.uv.fs_stat(name)
+      if stat and stat.size > 512 * 1024 then
+        return
+      end
+    end
     -- Compound filetypes like "yaml.docker-compose" use the first part's parser.
     local ft = vim.bo[args.buf].filetype:match "^[^.]+"
     local lang = ft and vim.treesitter.language.get_lang(ft)
-    if lang and pcall(vim.treesitter.start, args.buf, lang) then
+    if lang and pcall(vim.treesitter.start, args.buf, lang) and vim.bo[args.buf].buftype == "" then
       for _, win in ipairs(vim.fn.win_findbuf(args.buf)) do
-        vim.wo[win][0].foldexpr = "v:lua.vim.treesitter.foldexpr()"
-        vim.wo[win][0].foldmethod = "expr"
-        vim.wo[win][0].foldlevel = 99
+        if vim.api.nvim_win_get_config(win).relative == "" then
+          vim.wo[win][0].foldexpr = "v:lua.vim.treesitter.foldexpr()"
+          vim.wo[win][0].foldmethod = "expr"
+          vim.wo[win][0].foldlevel = 99
+        end
       end
     end
   end,
@@ -28,6 +37,7 @@ autocmd("TextYankPost", {
 
 -- Agents in the other tabs edit files on disk; reload them in the code windows.
 -- Unchanged buffers reload silently; a buffer with unsaved edits asks.
+-- Uses fs_event on parent directories of visible buffers (zero idle CPU).
 vim.o.autoread = true
 autocmd({ "FocusGained", "BufEnter", "CursorHold", "TermLeave", "TermClose" }, {
   callback = function()
@@ -36,22 +46,107 @@ autocmd({ "FocusGained", "BufEnter", "CursorHold", "TermLeave", "TermClose" }, {
     end
   end,
 })
--- Also every second, since focus often stays in the agent's terminal.
-vim.uv.new_timer():start(
-  1000,
-  1000,
-  vim.schedule_wrap(function()
-    if vim.api.nvim_get_mode().mode ~= "c" and vim.fn.getcmdwintype() == "" then
-      vim.cmd "silent! checktime"
+if not vim.g.diff_only and #vim.api.nvim_list_uis() > 0 then
+  local dir_watchers = {} -- dir -> { handle = uv_fs_event, files = { [basename] = true } }
+  local check_timer = vim.uv.new_timer()
+  local function schedule_checktime()
+    if not check_timer or check_timer:is_closing() then
+      return
     end
-  end)
-)
+    check_timer:stop()
+    check_timer:start(
+      150,
+      0,
+      vim.schedule_wrap(function()
+        if vim.api.nvim_get_mode().mode ~= "c" and vim.fn.getcmdwintype() == "" then
+          vim.cmd "silent! checktime"
+        end
+      end)
+    )
+  end
+  local function stop_watcher(dir)
+    local entry = dir_watchers[dir]
+    if not entry then
+      return
+    end
+    dir_watchers[dir] = nil
+    if entry.handle and not entry.handle:is_closing() then
+      entry.handle:stop()
+      entry.handle:close()
+    end
+  end
+  local function sync_watchers()
+    local wanted = {}
+    for _, win in ipairs(vim.api.nvim_list_wins()) do
+      local buf = vim.api.nvim_win_get_buf(win)
+      if vim.bo[buf].buftype == "" then
+        local name = vim.api.nvim_buf_get_name(buf)
+        if name ~= "" then
+          local dir = vim.fs.dirname(name)
+          local base = vim.fs.basename(name)
+          if dir and base and base ~= "" then
+            wanted[dir] = wanted[dir] or {}
+            wanted[dir][base] = true
+          end
+        end
+      end
+    end
+    for dir in pairs(dir_watchers) do
+      if not wanted[dir] then
+        stop_watcher(dir)
+      end
+    end
+    for dir, files in pairs(wanted) do
+      if dir_watchers[dir] then
+        dir_watchers[dir].files = files
+      else
+        local handle = vim.uv.new_fs_event()
+        if handle then
+          local entry = { handle = handle, files = files }
+          local ok = handle:start(dir, {}, function(err, filename)
+            if err then
+              return
+            end
+            if not filename or entry.files[filename] then
+              schedule_checktime()
+            end
+          end)
+          if ok then
+            dir_watchers[dir] = entry
+          elseif not handle:is_closing() then
+            handle:close()
+          end
+        end
+      end
+    end
+  end
+  local watch_group = vim.api.nvim_create_augroup("AgvimChecktimeWatch", { clear = true })
+  autocmd({ "BufWinEnter", "BufWinLeave", "BufWritePost" }, {
+    group = watch_group,
+    callback = vim.schedule_wrap(sync_watchers),
+  })
+  autocmd("VimLeavePre", {
+    group = watch_group,
+    callback = function()
+      for dir in pairs(dir_watchers) do
+        stop_watcher(dir)
+      end
+      if check_timer and not check_timer:is_closing() then
+        check_timer:stop()
+        check_timer:close()
+      end
+    end,
+  })
+end
 
--- Clicking or moving into a terminal (agent or shell) starts typing straight away.
-autocmd({ "BufEnter", "WinEnter" }, {
+-- Clicking or moving into a live terminal (agent or shell) starts typing straight away.
+autocmd("BufEnter", {
   pattern = "term://*",
   callback = function()
-    vim.cmd "startinsert"
+    local job = vim.b.terminal_job_id
+    if job and vim.fn.jobwait({ job }, 0)[1] == -1 then
+      vim.cmd "startinsert"
+    end
   end,
 })
 

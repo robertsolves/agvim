@@ -63,4 +63,4 @@ try deepseek /beta/completions 'fim Bearer key-deepseek '
 try mistral /v1/fim/completions 'chat Bearer key-mistral '
 try groq /openai/v1/chat/completions 'chat Bearer key-groq '
 kill $server 2>/dev/null
-tmux kill-server 2>/dev/null
+tmux kill-server 2>/dev/null || true

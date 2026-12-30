@@ -32,9 +32,22 @@ here="${0:A:h}" # a function's own $0 is its name, so this is set out here
 bar() { command tmux -L projects "$@"; }
 zmodload zsh/datetime
 zmodload -F zsh/stat b:zstat
+if zmodload zsh/zselect 2>/dev/null; then
+  nap() { zselect -t "$1"; true; }
+else
+  nap() { sleep "$(($1 / 100.0))"; }
+fi
 store="${here:h}/saved-projects"
 source "$here/main-pane"
 main_tty="$(main_pane pane_tty)" main_cmd="$(main_pane pane_current_command)" main_id="$(main_pane pane_id)"
+
+load_agents() {
+  agents=()
+  local _k a _rest
+  while IFS=$'\t' read -r _k a _rest; do
+    [[ "$_k" == \#* || -z "$a" ]] || agents+=("$a")
+  done <"$here/agents.tsv"
+}
 
 # A tab's state, and when it was set: watch_tick only takes output after that as work.
 put() { # window, state
@@ -73,21 +86,36 @@ focused() {
 # The worktree row shows them per worktree (lib/worktree render).
 sync_bar() {
   bar has-session -t '=projects' || return 0
-  local f
-  for f in "${here:h}"/saved-projects/.worktrees/*(N.); do
-    "$here/worktree" render "${f:t}"
-  done
   # Each project's busiest state: waiting, then working, then done.
-  local busiest
-  busiest="$(tmux list-windows -a -F '#{session_name}	#{@parent}	#{@agent-state}' | awk -F'\t' '
-    $3 != "" { p = ($2 != "" ? $2 : $1); r = ($3 == "waiting" ? 3 : ($3 == "working" ? 2 : 1))
-               if (r > best[p]) { best[p] = r; st[p] = $3 } }
-    END { for (p in st) print p "\t" st[p] }')"
-  local win name state new
-  bar list-windows -t '=projects' -F '#{window_id}	#{window_name}	#{@agent-state}' | while IFS=$'\t' read -r win name state; do
-    new="$(print -r -- "$busiest" | awk -F'\t' -v n="$name" '$1 == n { print $2 }')"
+  local line s parent state p r win name new
+  local -a f=()
+  local -A busiest_rank=() busiest_st=()
+  while IFS= read -r line; do
+    f=("${(@ps:\t:)line}")
+    s="$f[1]" parent="$f[2]" state="$f[3]"
+    [ -n "$state" ] || continue
+    p="${parent:-$s}"
+    case "$state" in
+      waiting) r=3 ;;
+      working) r=2 ;;
+      *) r=1 ;;
+    esac
+    if (( r > ${busiest_rank[$p]:-0} )); then
+      busiest_rank[$p]=$r
+      busiest_st[$p]="$state"
+    fi
+  done < <(tmux list-windows -a -F '#{session_name}	#{@parent}	#{@agent-state}' 2>/dev/null)
+  local -a wt_projects=()
+  while IFS= read -r line; do
+    f=("${(@ps:\t:)line}")
+    win="$f[1]" name="$f[2]" state="$f[3]"
+    [ -f "$store/.worktrees/$name" ] && wt_projects+=("$name")
+    new="${busiest_st[$name]}"
     [ "$new" = "$state" ] && continue
     if [ -n "$new" ]; then bar set-option -w -t "$win" @agent-state "$new"; else bar set-option -wu -t "$win" @agent-state; fi
+  done < <(bar list-windows -t '=projects' -F '#{window_id}	#{window_name}	#{@agent-state}' 2>/dev/null)
+  for name in "${wt_projects[@]}"; do
+    "$here/worktree" render "$name"
   done
 }
 
@@ -115,7 +143,46 @@ fg_kind() {
     END { if (young) print "new"; else print (k == 3 ? "agent" : (k == 2 ? "ui" : (k == 1 ? "busy" : ""))) }'
 }
 
-# Every tab's dot, every second, without anyone's help:
+# Batch lookup for a comma-separated list of /dev/ttys: prints "tty\tkind" lines
+# in a single ps + awk invocation.
+fg_kind_batch() {
+  [ -n "$1" ] || return 0
+  ps -t "$1" -o tty=,stat=,etime=,args= 2>/dev/null | awk -v names=" ${agents[*]} " -v uis=" nvim vim vi lazygit less more man htop top btop tig fzf " '
+    {
+      tt = $1; st = $2; e = $3
+      if (tt == "" || tt == "??") next
+      seen[tt] = 1
+      if (st ~ /s/) {
+        d = 0; if (index(e, "-")) { d = substr(e, 1, index(e, "-") - 1); e = substr(e, index(e, "-") + 1) }
+        c = split(e, t, ":")
+        if (c == 3) age = d * 86400 + t[1] * 3600 + t[2] * 60 + t[3]; else age = d * 86400 + t[1] * 60 + t[2]
+        if (age < 5) young[tt] = 1
+      }
+      if (st ~ /\+/) {
+        n = $4; sub(/.*\//, "", n); sub(/^-/, "", n)
+        if (n ~ /^(zsh|bash|fish|sh|dash|ksh)$/) {
+          if (NF < 5 || $5 ~ /^-/) next
+          m = $5; sub(/.*\//, "", m)
+          if (!index(names, " " m " ")) next
+          n = m
+        }
+        if (n ~ /^(node|bun|deno|python[0-9.]*)$/ && NF >= 5) {
+          m = $5; sub(/.*\//, "", m); sub(/\.js$/, "", m)
+          if (index(names, " " m " ")) n = m
+        }
+        r = index(names, " " n " ") ? 3 : (index(uis, " " n " ") ? 2 : 1)
+        if (r > k[tt]) k[tt] = r
+      }
+    }
+    END {
+      for (tt in seen) {
+        if (young[tt]) print "/dev/" tt "\tnew"
+        else print "/dev/" tt "\t" (k[tt] == 3 ? "agent" : (k[tt] == 2 ? "ui" : (k[tt] == 1 ? "busy" : "")))
+      }
+    }'
+}
+
+# Every tab's dot, without anyone's help:
 #   - agents with full hooks (Claude, agy) report their exact state and are never
 #     overridden by activity heuristics
 #   - unhooked agents whose visible screen actually changes across 3+ distinct seconds
@@ -126,40 +193,113 @@ fg_kind() {
 # Done is blue until you look at the tab, unless you were looking already.
 typeset -A busy_since last_act last_screen active_ticks
 typeset -A kind_of sig_of looked_at
+bar_wins=()
+flags=""
+has_active=""
+need_pause_tick=""
+last_bar_pane=""
+pause_cfg_mtime=""
+pause_cfg=~/.config/agvim/pause
 watch_tick() {
-  local now="$EPOCHSECONDS" changed="" win state at tty act hooked was cmd kind shown line f scr
-  # Few processes a second: the window shown in a focused window of the bar, and
-  # every tab with its clients, each in one tmux call.
-  local bar_rows rows
-  local -A seen seen_win
-  bar_rows=("${(@f)$(bar display -p -t '=projects:' '#{pane_tty}' \; list-clients -F '#{client_flags}' 2>/dev/null)}")
-  flags="${(j: :)bar_rows[2,-1]}" # also for the loop in watch: how often to look
+  local now="$EPOCHSECONDS" changed="" win state at tty act hooked was cmd kind mid shown line f scr bar_tty="" bar_pane=""
+  local -a bar_rows=() to_query=()
+  local -A seen seen_win need_q
+  bar_rows=("${(@f)$(bar display -p -t '=projects:' 'A	#{pane_tty}	#{pane_id}' \; list-clients -F 'C	#{client_flags}' \; list-windows -t '=projects' -F 'W	#{window_name}' 2>/dev/null)}")
+  bar_wins=()
+  flags=""
+  has_active=""
+  need_pause_tick=""
+  for line in "${bar_rows[@]}"; do
+    f=("${(@ps:\t:)line}")
+    case "$f[1]" in
+      A) bar_tty="$f[2]"; bar_pane="$f[3]" ;;
+      C) flags+="$f[2] " ;;
+      W) bar_wins+=("$f[2]") ;;
+    esac
+  done
+  [ -n "$bar_tty" ] || return 1 # bar server is gone
+  # Safety net in case a bar tab entered wait-for just after session-window-changed fired.
+  if [ -n "$bar_pane" ] && [ "$bar_pane" != "$last_bar_pane" ]; then
+    [ -n "$last_bar_pane" ] && bar wait-for -S agvim-show 2>/dev/null
+    last_bar_pane="$bar_pane"
+  fi
+  local on_bar=0
+  [[ "$flags" == *focused* ]] && on_bar=1
+  local rows
   # "-" for no value: read joins empty fields between tabs.
-  rows="$(tmux list-clients -F 'C	#{client_tty}	#{window_id}' \; list-windows -a -F 'W	#{window_id}	#{?#{@agent-state},#{@agent-state},-}	#{?#{@agent-at},#{@agent-at},0}	#{?#{@agent-kind},#{@agent-kind},-}	'"$main_tty"'	#{window_activity}	#{?#{@hooked},#{@hooked},-}	'"$main_cmd" 2>/dev/null)"
+  rows="$(tmux list-clients -F 'C	#{client_tty}	#{window_id}' \; list-windows -a -F 'W	#{window_id}	#{?#{@agent-state},#{@agent-state},-}	#{?#{@agent-at},#{@agent-at},0}	#{?#{@agent-kind},#{@agent-kind},-}	'"$main_tty"'	#{window_activity}	#{?#{@hooked},#{@hooked},-}	'"$main_cmd"'	'"$main_id" \; list-panes -a -F 'P	#{pane_id}	#{window_id}	#{?#{@nvim-server},#{@nvim-server},-}	#{?#{@paused},#{@paused},-}	#{?#{@pause-at},#{@pause-at},-}' 2>/dev/null)"
   shown=""
-  if [[ "$flags" == *focused* ]]; then
-    for line in ${(f)rows}; do
-      [[ "$line" == "C	$bar_rows[1]	"* ]] && { shown="${line##*	}"; break; }
-    done
+  local -A shown_set=()
+  local bar_has_clients=0
+  [[ -n "${flags// /}" ]] && bar_has_clients=1
+  for line in ${(f)rows}; do
+    [[ "$line" == C$'\t'* ]] || continue
+    f=("${(@ps:\t:)line}")
+    if [ "$f[2]" = "$bar_tty" ]; then
+      [ "$on_bar" = 1 ] && shown="$f[3]"
+      [ "$bar_has_clients" = 1 ] && shown_set[$f[3]]=1
+    else
+      shown_set[$f[3]]=1
+    fi
+  done
+  # First pass: collect ttys that need a foreground process lookup, and detect pause work.
+  local -a win_lines=()
+  local -a pstat=()
+  local cur_pmtime=""
+  zstat -A pstat +mtime -- "$pause_cfg" 2>/dev/null && cur_pmtime="$pstat[1]"
+  if [ "$cur_pmtime" != "$pause_cfg_mtime" ]; then
+    pause_cfg_mtime="$cur_pmtime"
+    need_pause_tick=1
   fi
   for line in ${(f)rows}; do
-    [[ "$line" == W* ]] || continue
-    f=("${(@ps:\t:)line}") # (not read <<<: zsh writes a file for each)
-    win="$f[2]" state="$f[3]" at="$f[4]" was="$f[5]" tty="$f[6]" act="$f[7]" hooked="$f[8]" cmd="$f[9]"
+    case "$line" in
+      W$'\t'*)
+        win_lines+=("$line")
+        f=("${(@ps:\t:)line}")
+        tty="$f[6]" act="$f[7]" cmd="$f[9]"
+        local sig="$cmd:$act" prev_k="$kind_of[$tty]"
+        if [ "$sig_of[$tty]" != "$sig" ] || { [[ "$prev_k" == (agent|busy|new) ]] && (( now - ${looked_at[$tty]:-0} >= 10 )); }; then
+          if [ -z "$need_q[$tty]" ]; then
+            need_q[$tty]=1
+            to_query+=("${tty#/dev/}")
+          fi
+          sig_of[$tty]="$sig"
+          looked_at[$tty]="$now"
+        fi
+        ;;
+      P$'\t'*)
+        f=("${(@ps:\t:)line}")
+        local pwin="$f[3]" psrv="$f[4]" ppaused="$f[5]" pat="$f[6]"
+        if [ "$psrv" = - ] && [ "$ppaused" = - ]; then continue; fi
+        if [ -n "$shown_set[$pwin]" ]; then
+          { [ "$ppaused" != - ] || [ "$pat" != - ]; } && need_pause_tick=1
+        elif [ "$ppaused" = - ] && [ "$psrv" != - ]; then
+          if [ "$pat" = - ] || (( now >= pat )); then
+            need_pause_tick=1
+          fi
+        fi
+        ;;
+    esac
+  done
+  if (( $#to_query )); then
+    local qout ktty kkind
+    qout="$(fg_kind_batch "${(j:,:)to_query}")"
+    for line in ${(f)qout}; do
+      ktty="${line%%$'\t'*}"
+      kkind="${line#*$'\t'}"
+      kind_of[$ktty]="$kkind"
+    done
+  fi
+  for line in "${win_lines[@]}"; do
+    f=("${(@ps:\t:)line}")
+    win="$f[2]" state="$f[3]" at="$f[4]" was="$f[5]" tty="$f[6]" act="$f[7]" hooked="$f[8]" cmd="$f[9]" mid="$f[10]"
     seen[$tty]=1
     seen_win[$win]=1
-    # What runs there is looked up again when the program in front changes, and
-    # every ten seconds anyway (an agent behind a "zsh -c" wrapper).
-    if [ "$sig_of[$tty]" != "$cmd" ] || (( now - ${looked_at[$tty]:-0} >= 10 )); then
-      kind_of[$tty]="$(fg_kind "$tty")"
-      sig_of[$tty]="$cmd"
-      looked_at[$tty]="$now"
-    fi
     kind="$kind_of[$tty]"
     [ "$state" != - ] || state=""
     case "$kind" in
       ui) unset "busy_since[$win]" "active_ticks[$win]" "last_screen[$win]"; continue ;;
-      new) unset "busy_since[$win]" "active_ticks[$win]" "last_screen[$win]"; looked_at[$tty]=0; continue ;; # look again next second
+      new) unset "busy_since[$win]" "active_ticks[$win]" "last_screen[$win]"; looked_at[$tty]=0; has_active=1; continue ;; # look again next second
       "")
         unset "busy_since[$win]" "active_ticks[$win]" "last_screen[$win]" "last_act[$win]"
         [ "$hooked" = - ] || tmux set-option -wu -t "$win" @hooked # the next agent here may have none
@@ -181,6 +321,7 @@ watch_tick() {
         continue
         ;;
       busy)
+        has_active=1
         unset "active_ticks[$win]" "last_screen[$win]"
         [ -n "$busy_since[$win]" ] || busy_since[$win]="$now"
         (( now - busy_since[$win] >= 1 )) && [ "$state" != working ] || continue
@@ -193,6 +334,7 @@ watch_tick() {
     # An agent.
     if [ "$was" != agent ]; then
       # Just started (or reclassified from busy): what it draws first isn't work.
+      has_active=1
       tmux set-option -w -t "$win" @agent-kind agent
       tmux set-option -w -t "$win" @agent-at "$now"
       last_act[$win]="$act"
@@ -210,6 +352,7 @@ watch_tick() {
       unset "active_ticks[$win]" "last_screen[$win]"
       continue
     fi
+    has_active=1
     # First tick seeing an already-running agent (e.g. after refresh): record baseline only.
     if [ -z "$last_act[$win]" ]; then
       last_act[$win]="$act"
@@ -220,7 +363,7 @@ watch_tick() {
       last_act[$win]="$act"
       # Only count activity when visible pane text actually changes (ignore cursor blinks,
       # focus-out border redraws, or identical repaints).
-      scr="$(tmux capture-pane -p -t "$(tmux display -p -t "$win" "$main_id")" 2>/dev/null | cksum)"
+      scr="$(tmux capture-pane -p -t "${mid:-$win}" 2>/dev/null | cksum)"
       if [ -z "$last_screen[$win]" ]; then
         last_screen[$win]="$scr"
         active_ticks[$win]=1
@@ -260,6 +403,7 @@ watch_tick() {
   [ -n "$changed" ] || return 0
   sync_bar
   refresh_bars
+  return 0
 }
 
 notify() { # window, message
@@ -316,7 +460,7 @@ typeset -A wt_proj_mtime wt_commons wt_sig
 watch_worktrees() {
   local p d c f gd sig changed=""
   local -a st=() commons=()
-  for p in ${(f)"$(bar list-windows -t '=projects' -F '#{window_name}' 2>/dev/null)"}; do
+  for p in "$@"; do
     [ -f "$store/$p" ] || continue
     zstat -A st +mtime -- "$store/$p" 2>/dev/null || continue
     if [ "$st[1]" != "$wt_proj_mtime[$p]" ]; then
@@ -422,22 +566,24 @@ case "$1" in
       print -r -- "agy"
     fi
     [ -n "$TMUX_PANE" ] || exit 0
-    win="$(tmux display -p -t "$TMUX_PANE" '#{window_id}')"
+    local info old_title prev
+    info="$(tmux display -p -t "$TMUX_PANE" '#{window_id}	#{@auto-title}	#{@agent-state}')"
+    parts=("${(@ps:\t:)info}")
+    win="$parts[1]" old_title="$parts[2]" prev="$parts[3]"
     [ -n "$win" ] || exit 0
-    [ -n "$cid" ] && tmux set-option -p -t "$TMUX_PANE" @agent-session "$cid"
-    old_title="$(tmux show-options -wqv -t "$win" @auto-title)"
+    local -a cmds=()
+    [ -n "$cid" ] && cmds+=(set-option -p -t "$TMUX_PANE" @agent-session "$cid" \;)
     title_changed=""
     if [ "$title" != "$old_title" ]; then
       if [ -n "$title" ]; then
-        tmux set-option -w -t "$win" @auto-title "$title"
+        cmds+=(set-option -w -t "$win" @auto-title "$title" \;)
       else
-        tmux set-option -wu -t "$win" @auto-title
+        cmds+=(set-option -wu -t "$win" @auto-title \;)
       fi
       title_changed=1
     fi
-    tmux set-option -w -t "$win" @hooked full
-    tmux set-option -w -t "$win" @agent-kind agent
-    prev="$(tmux show-options -wqv -t "$win" @agent-state)"
+    cmds+=(set-option -w -t "$win" @hooked full \; set-option -w -t "$win" @agent-kind agent)
+    tmux "${cmds[@]}"
     if [ "$confirm" = 1 ] || [[ "$astate" == (reviewing|waiting|waiting_for_approval|approval) ]]; then
       if [ "$prev" != waiting ]; then
         mark "$win" waiting
@@ -474,7 +620,7 @@ case "$1" in
     [ "$(tmux show-options -wqv -t "$2" @hooked)" = full ] && exit 0
     # A shell's bell (a completion that found nothing) isn't an agent.
     # (pane_current_command can't tell: an agent tab runs "zsh -c <agent>".)
-    agents=(${(f)"$(grep -v '^#' "$here/agents.tsv" | cut -f2)"})
+    load_agents
     tty="$(tmux display -p -t "$2" "$main_tty")"
     [ "$(fg_kind "$tty")" = agent ] || exit 0
     tmux set-option -w -t "$2" @hooked bell
@@ -499,11 +645,20 @@ case "$1" in
     # The agent tab you looked at last is where agvim send sends (lib/send). Only an
     # agent's: one started as one (@agent), or one named in agents.tsv in front. A
     # pager or ssh mustn't get the text, and the Enter after it.
-    agents=(${(f)"$(grep -v '^#' "$here/agents.tsv" | cut -f2)"})
-    for line in ${(f)"$(tmux list-sessions -F '#{session_id}	#{window_id}	#{@agent}	'"$main_tty")"}; do
+    load_agents
+    local srows
+    if [ -n "$2" ]; then
+      srows="$(tmux display -p -t "$2:" '#{session_id}	#{window_id}	#{@agent}	'"$main_tty"'	'"$main_cmd" 2>/dev/null)"
+    else
+      srows="$(tmux list-sessions -F '#{session_id}	#{window_id}	#{@agent}	'"$main_tty"'	'"$main_cmd" 2>/dev/null)"
+    fi
+    for line in ${(f)srows}; do
       parts=("${(@s:	:)line}")
-      if [ -n "$parts[3]" ] || [ "$(fg_kind "$parts[4]")" = agent ]; then
-        tmux set-option -t "$parts[1]" @last-agent "$parts[2]"
+      [ -n "$parts[1]" ] || continue
+      if [ -n "$parts[3]" ]; then
+        tmux set-option -t "$parts[1]:" @last-agent "$parts[2]"
+      elif [[ "$parts[5]" != (nvim|vim|vi|lazygit) ]] && [ "$(fg_kind "$parts[4]")" = agent ]; then
+        tmux set-option -t "$parts[1]:" @last-agent "$parts[2]"
       fi
     done
     sync_bar
@@ -537,7 +692,7 @@ case "$1" in
     [ -z "$shown" ] || redraw_lazygit "$shown"
     ;;
   kind)
-    agents=(${(f)"$(grep -v '^#' "$here/agents.tsv" | cut -f2)"})
+    load_agents
     [ -z "$2" ] || fg_kind "$2"
     ;;
   watch)
@@ -551,17 +706,21 @@ case "$1" in
       kill "$pid"
     fi
     bar set -g @watch "$$"
-    agents=(${(f)"$(grep -v '^#' "$here/agents.tsv" | cut -f2)"})
-    # Every second while a window shows the bar; every five when none does.
+    load_agents
+    # Adaptive cadence: 5s when no window shows the bar, 1s when unhooked/busy work
+    # is running, 2s when idle or only fully-hooked agents are open.
     wt_tick=0
-    while bar has-session -t '=projects' 2>/dev/null; do
-      watch_tick
-      if (( wt_tick % 2 == 0 )); then watch_worktrees; fi
-      # A Neovim tab out of sight long enough is paused (lib/pause): looked at every
-      # five seconds, like the loop itself when no window shows the bar.
-      if [ -z "$flags" ] || (( wt_tick % 5 == 0 )); then "$here/pause" tick; fi
+    while watch_tick; do
+      if (( wt_tick % 2 == 0 )); then watch_worktrees "${bar_wins[@]}"; fi
+      [ -n "$need_pause_tick" ] && "$here/pause" tick
       wt_tick=$((wt_tick + 1))
-      if [ -n "$flags" ]; then sleep 1; else sleep 5; fi
+      if [ -z "${flags// /}" ]; then
+        nap 500
+      elif [ -n "$has_active" ]; then
+        nap 100
+      else
+        nap 200
+      fi
     done
     "$here/pause" resume-all # the bar has gone, and nothing else would continue them
     ;;

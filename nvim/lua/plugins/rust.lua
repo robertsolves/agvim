@@ -30,7 +30,7 @@ return {
   {
     -- Versions, features and docs for crates in Cargo.toml, through an in-process LSP.
     "saecki/crates.nvim",
-    event = "BufRead Cargo.toml",
+    event = { "BufRead Cargo.toml", "BufNewFile Cargo.toml" },
     opts = {
       lsp = { enabled = true, actions = true, completion = true, hover = true },
     },

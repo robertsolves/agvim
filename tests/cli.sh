@@ -33,4 +33,4 @@ a save; ls -a $repo/saved-projects | tr '\n' ' '; echo
 tmux select-window -t '=apps:=shell 1'; sleep .4; o send-keys -t o -l "cd ~/code/two; agvim add . > ~/in.log 2>&1; agvim tabs >> ~/in.log 2>&1; cd ~/code/app"; o send-keys -t o Enter; sleep 2.5; cat ~/in.log; a list
 tmux select-window -t '=apps:=shell 1'; sleep .4; o send-keys -t o -l "agvim rename live > ~/in.log 2>&1"; o send-keys -t o Enter; sleep 1.5; cat ~/in.log; o capture-pane -p -t o | sed -n 1p | sed -E 's/ +$//'; a tabs -p live
 a close -p live; sleep 1; a list; b list-windows -F '  #W'; a tabs -p live; a stop; sleep 1; tmux ls 2>&1 | cut -c1-20; b ls 2>&1 | cut -c1-20; cat $repo/saved-projects/.open | tr '\n' ','; echo
-tmux -L outer kill-server 2>/dev/null; b kill-server 2>/dev/null; tmux kill-server 2>/dev/null
+tmux -L outer kill-server 2>/dev/null; b kill-server 2>/dev/null; tmux kill-server 2>/dev/null || true

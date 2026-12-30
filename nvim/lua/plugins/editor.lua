@@ -24,7 +24,7 @@ return {
     -- Kept in this repo (local-plugins/) with fixes the GitHub version lacks.
     "dev-cetera/nvim-color-line-numbers-by-mode",
     dir = vim.fn.stdpath "config" .. "/local-plugins/nvim-color-line-numbers-by-mode",
-    lazy = false,
+    event = "UIEnter",
     opts = {},
   },
 
@@ -32,16 +32,35 @@ return {
     "nvim-tree/nvim-tree.lua",
     -- Open the tree on start, then put the cursor back in the file you opened.
     init = function()
+      vim.api.nvim_create_autocmd("VimEnter", {
+        callback = function(data)
+          if vim.g.diff_only or #vim.api.nvim_list_uis() == 0 then
+            return
+          end
+          local api = require "nvim-tree.api"
+          if api.tree.is_visible() then
+            return
+          end
+          local opened_file = vim.fn.filereadable(data.file) == 1
+          api.tree.open()
+          if opened_file then
+            vim.cmd.wincmd "p"
+          end
+        end,
+      })
+    end,
+    config = function(_, opts)
+      require("nvim-tree").setup(opts)
       local reload_timer = vim.uv.new_timer()
       local function reload_tree()
+        if not reload_timer or reload_timer:is_closing() then
+          return
+        end
         reload_timer:stop()
         reload_timer:start(
           250,
           0,
           vim.schedule_wrap(function()
-            if not package.loaded["nvim-tree.api"] then
-              return
-            end
             if vim.api.nvim_get_mode().mode ~= "n" or vim.fn.getcmdwintype() ~= "" then
               return
             end
@@ -53,28 +72,21 @@ return {
         )
       end
 
-      vim.api.nvim_create_autocmd("VimEnter", {
-        callback = function(data)
-          if vim.g.diff_only then
-            return
-          end
-          local opened_file = vim.fn.filereadable(data.file) == 1
-          require("nvim-tree.api").tree.open()
-          if opened_file then
-            vim.cmd.wincmd "p"
-          end
-        end,
-      })
-
-      -- Refresh the tree when returning to Neovim or after files change externally
-      -- (agents, shells, lazygit), and poll root/git mtimes so git status and new
-      -- files update even while Neovim isn't focused.
+      -- Refresh the tree when returning to Neovim or when git HEAD/index changes
+      -- (agents, shells, lazygit), using fs_event with zero idle CPU.
       local group = vim.api.nvim_create_augroup("AgvimNvimTreeRefresh", { clear = true })
       vim.api.nvim_create_autocmd(
-        { "FocusGained", "BufWritePost", "FileChangedShellPost", "ShellCmdPost", "TermLeave", "TermClose", "DirChanged" },
+        { "FocusGained", "FileChangedShellPost", "ShellCmdPost", "TermLeave", "TermClose" },
         { group = group, callback = reload_tree }
       )
-      local last_sig = ""
+      local git_watcher
+      local function stop_git_watcher()
+        if git_watcher and not git_watcher:is_closing() then
+          git_watcher:stop()
+          git_watcher:close()
+        end
+        git_watcher = nil
+      end
       local function git_dir_for(cwd)
         local dotgit = cwd .. "/.git"
         local st = vim.uv.fs_stat(dotgit)
@@ -96,32 +108,48 @@ return {
           end
         end
       end
-      local function disk_sig()
-        local cwd = vim.fn.getcwd()
-        local paths = { cwd }
-        local gd = git_dir_for(cwd)
-        if gd then
-          paths[#paths + 1] = gd .. "/HEAD"
-          paths[#paths + 1] = gd .. "/index"
+      local function watch_git()
+        stop_git_watcher()
+        local gd = git_dir_for(vim.fn.getcwd())
+        if not gd then
+          return
         end
-        local parts = {}
-        for _, p in ipairs(paths) do
-          local st = vim.uv.fs_stat(p)
-          parts[#parts + 1] = st and (st.mtime.sec .. ":" .. st.mtime.nsec .. ":" .. st.size) or "-"
+        local handle = vim.uv.new_fs_event()
+        if not handle then
+          return
         end
-        return table.concat(parts, "|")
-      end
-      vim.uv.new_timer():start(
-        2000,
-        2000,
-        vim.schedule_wrap(function()
-          local sig = disk_sig()
-          if last_sig ~= "" and sig ~= last_sig then
+        local ok = handle:start(gd, {}, function(err, filename)
+          if err then
+            return
+          end
+          if filename == "HEAD" or filename == "index" then
             reload_tree()
           end
-          last_sig = sig
         end)
-      )
+        if ok then
+          git_watcher = handle
+        elseif not handle:is_closing() then
+          handle:close()
+        end
+      end
+      watch_git()
+      vim.api.nvim_create_autocmd("DirChanged", {
+        group = group,
+        callback = function()
+          watch_git()
+          reload_tree()
+        end,
+      })
+      vim.api.nvim_create_autocmd("VimLeavePre", {
+        group = group,
+        callback = function()
+          stop_git_watcher()
+          if reload_timer and not reload_timer:is_closing() then
+            reload_timer:stop()
+            reload_timer:close()
+          end
+        end,
+      })
     end,
     opts = function()
       local opts = require "nvchad.configs.nvimtree"
@@ -135,7 +163,21 @@ return {
       opts.filesystem_watchers = vim.tbl_extend("force", opts.filesystem_watchers or {}, {
         enable = true,
         debounce_delay = 100,
-        ignore_dirs = { "/\\.git$", "/node_modules$", "/\\.dart_tool$", "/build$", "/target$", "/\\.venv$" },
+        ignore_dirs = {
+          "/\\.git$",
+          "/node_modules$",
+          "/\\.dart_tool$",
+          "/build$",
+          "/\\.build$",
+          "/target$",
+          "/\\.venv$",
+          "/\\.terraform$",
+          "/Pods$",
+          "/\\.gradle$",
+          "/__pycache__$",
+          "/\\.next$",
+          "/dist$",
+        },
       })
       return opts
     end,
@@ -145,23 +187,37 @@ return {
     "okuuva/auto-save.nvim",
     version = "^1",
     cmd = "ASToggle",
-    event = { "InsertLeave", "TextChanged" },
+    event = { "InsertLeave", "TextChanged", "BufLeave", "FocusLost" },
     -- Mark auto-saves so conform skips format-on-save for them.
     init = function()
       vim.api.nvim_create_autocmd("User", {
         pattern = "AutoSaveWritePre",
         callback = function(args)
-          vim.b[args.data.saved_buffer].autosaving = true
+          if args.data and args.data.saved_buffer then
+            vim.b[args.data.saved_buffer].autosaving = true
+          end
         end,
       })
       vim.api.nvim_create_autocmd("User", {
         pattern = "AutoSaveWritePost",
         callback = function(args)
-          vim.b[args.data.saved_buffer].autosaving = false
+          if args.data and args.data.saved_buffer then
+            vim.b[args.data.saved_buffer].autosaving = false
+          end
         end,
       })
     end,
-    opts = {},
+    opts = {
+      debounce_delay = 2500,
+      trigger_events = {
+        immediate_save = { "BufLeave", "FocusLost", "QuitPre", "VimSuspend" },
+        defer_save = { "InsertLeave", "TextChanged" },
+      },
+      condition = function(buf)
+        local ft = vim.bo[buf].filetype
+        return ft ~= "gitcommit" and ft ~= "gitrebase" and ft ~= "TelescopePrompt" and ft ~= "NvimTree"
+      end,
+    },
   },
 
   -- Pane movement (Ctrl-h/j/k/l by default; configured in keys.conf).
@@ -194,7 +250,31 @@ return {
     "folke/todo-comments.nvim",
     event = "User FilePost",
     dependencies = { "nvim-lua/plenary.nvim" },
-    opts = {},
+    opts = { throttle = 500 },
+  },
+
+  {
+    "lukas-reineke/indent-blankline.nvim",
+    opts = {
+      exclude = {
+        buftypes = { "terminal", "nofile", "quickfix", "prompt" },
+      },
+    },
+    config = function(_, opts)
+      local ibl = require "ibl"
+      ibl.setup(opts)
+      local hooks = require "ibl.hooks"
+      hooks.register(hooks.type.ACTIVE, function(bufnr)
+        local name = vim.api.nvim_buf_get_name(bufnr)
+        if name ~= "" then
+          local st = vim.uv.fs_stat(name)
+          if st and st.size > 200 * 1024 then
+            return false
+          end
+        end
+        return true
+      end)
+    end,
   },
 
   -- Project-wide search and replace, with regex.

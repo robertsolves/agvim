@@ -6,17 +6,24 @@ else
   unset ZDOTDIR
 fi
 unset AGVIM_USER_ZDOTDIR AGVIM_HAD_ZDOTDIR
-# /etc/zshrc ran while ZDOTDIR pointed here and defaulted HISTFILE / SHELL_SESSION_DIR
+# /etc/zshrc ran while ZDOTDIR pointed here and defaulted HISTFILE / SHELL_SESSION_*
 # into AgVim's repo; point them back to the user's real directory before their .zshrc runs.
 [ "$HISTFILE" = "$AGVIM_LIB/zsh/.zsh_history" ] && HISTFILE="$_agvim_zdotdir/.zsh_history"
-[ "$SHELL_SESSION_DIR" = "$AGVIM_LIB/zsh/.zsh_sessions" ] && SHELL_SESSION_DIR="$_agvim_zdotdir/.zsh_sessions"
+for _agvim_var in SHELL_SESSION_DIR SHELL_SESSION_FILE SHELL_SESSION_HISTFILE SHELL_SESSION_HISTFILE_NEW SHELL_SESSION_HISTFILE_SHARED SHELL_SESSION_TIMESTAMP_FILE; do
+  eval "_agvim_val=\${$_agvim_var}"
+  if [[ "$_agvim_val" == "$AGVIM_LIB/zsh/"* ]]; then
+    eval "$_agvim_var=\"\$_agvim_zdotdir/\${_agvim_val#\$AGVIM_LIB/zsh/}\""
+  fi
+done
+[ -d "$AGVIM_LIB/zsh/.zsh_sessions" ] && rmdir "$AGVIM_LIB/zsh/.zsh_sessions" 2>/dev/null
+unset _agvim_var _agvim_val
 [ -r "$_agvim_zdotdir/.zshrc" ] && source "$_agvim_zdotdir/.zshrc"
 unset _agvim_zdotdir
 
 # Inside AgVim's tmux, pass session-only hooks/title flags when starting agents
 # by hand in a shell tab (matching lib/agents.tsv), without touching global configs.
 if [ -n "$TMUX" ] && [ -n "$AGVIM_LIB" ]; then
-  agy() {
+  function agy {
     local a pass=1
     for a in "$@"; do
       case "$a" in
@@ -30,7 +37,7 @@ if [ -n "$TMUX" ] && [ -n "$AGVIM_LIB" ]; then
       command agy "$@"
     fi
   }
-  claude() {
+  function claude {
     local a pass=1
     for a in "$@"; do
       case "$a" in
@@ -44,7 +51,7 @@ if [ -n "$TMUX" ] && [ -n "$AGVIM_LIB" ]; then
       command claude "$@"
     fi
   }
-  codex() {
+  function codex {
     local a pass=1
     for a in "$@"; do
       case "$a" in

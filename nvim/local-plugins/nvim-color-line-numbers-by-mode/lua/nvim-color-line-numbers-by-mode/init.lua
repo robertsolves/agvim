@@ -16,6 +16,7 @@ local defaults = {
 local config = vim.deepcopy(defaults)
 local theme_line_nr = nil
 local theme_cursor_line_nr = nil
+local last_key = nil
 
 -- Normalises sub-modes like "niI", "V" and "\22" (Ctrl-V) to one key.
 local function mode_key(mode)
@@ -27,7 +28,12 @@ local function mode_key(mode)
 end
 
 local function apply()
-    local color = config.colors[mode_key(vim.api.nvim_get_mode().mode)]
+    local key = mode_key(vim.api.nvim_get_mode().mode)
+    if key == last_key then
+        return
+    end
+    last_key = key
+    local color = config.colors[key]
     if color then
         vim.api.nvim_set_hl(0, "CursorLineNr", { fg = color, bold = true })
         vim.api.nvim_set_hl(0, "LineNr", { fg = color })
@@ -44,6 +50,7 @@ end
 local function capture_and_apply()
     theme_line_nr = vim.api.nvim_get_hl(0, { name = "LineNr", link = false })
     theme_cursor_line_nr = vim.api.nvim_get_hl(0, { name = "CursorLineNr", link = false })
+    last_key = nil
     apply()
 end
 

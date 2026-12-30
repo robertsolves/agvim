@@ -41,7 +41,12 @@ local options = {
 
   format_on_save = function(bufnr)
     -- auto-save.nvim writes in the background; only format on deliberate saves.
-    if vim.g.disable_autoformat or vim.b[bufnr].autosaving then
+    -- Reset the flag here so a failed auto-save write never disables formatting permanently.
+    if vim.b[bufnr].autosaving then
+      vim.b[bufnr].autosaving = false
+      return
+    end
+    if vim.g.disable_autoformat then
       return
     end
     if format_on_save_filetypes[vim.bo[bufnr].filetype] then

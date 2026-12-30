@@ -7,16 +7,29 @@ payload="${0:A:h:h}/Resources/agvim"
 config=~/.config/agvim
 mkdir -p "$config"
 
-if [ -x ~/.local/bin/agvim ] && [ -n "$(tmux -L projects list-clients 2>/dev/null)" ]; then
-  [ -f "$config/last-terminal" ] && exec open -a "$(<"$config/last-terminal")"
+installed=""
+if [ -x ~/.local/bin/agvim ]; then
+  agvim_bin=~/.local/bin/agvim
+  installed="${agvim_bin:A:h:h}"
+fi
+
+if [ -n "$installed" ] && [ -n "$(tmux -L projects list-clients 2>/dev/null)" ]; then
+  term=""
+  [ -f "$config/last-terminal" ] && term="$(<"$config/last-terminal")"
+  if [ -z "$term" ] || [ ! -d "$term" ]; then
+    term="$("$installed/lib/terminal" --which 2>/dev/null)"
+  fi
+  [ -n "$term" ] && [ -d "$term" ] && exec open -a "$term"
   exit 0
 fi
 
 command="$config/open.command"
-if [ -x ~/.local/bin/agvim ]; then
+if [ -n "$installed" ]; then
   print -l '#!/bin/zsh -l' 'export PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"' 'exec "$HOME/.local/bin/agvim" continue' >"$command"
+  chmod +x "$command"
+  exec "$installed/lib/terminal" "$command"
 else
   print -l '#!/bin/zsh -l' "exec /bin/zsh ${(q)payload}/macos/app/first-run" >"$command"
+  chmod +x "$command"
+  exec "$payload/lib/terminal" "$command"
 fi
-chmod +x "$command"
-exec "$payload/lib/terminal" "$command"

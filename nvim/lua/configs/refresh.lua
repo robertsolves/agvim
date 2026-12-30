@@ -25,8 +25,24 @@ function M.restart(file)
     return
   end
   vim.cmd "silent! wall"
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].modified then
+      vim.notify(
+        "agvim refresh: not restarted, unsaved buffer remains (" .. vim.fn.bufname(buf) .. "). Save or close it first.",
+        vim.log.levels.WARN
+      )
+      return
+    end
+  end
+  pcall(function()
+    if package.loaded["nvim-tree.api"] then
+      require("nvim-tree.api").tree.close()
+    end
+  end)
+  local old = vim.o.sessionoptions
   vim.opt.sessionoptions:remove { "terminal", "blank" }
   vim.cmd("mksession! " .. vim.fn.fnameescape(file))
+  vim.o.sessionoptions = old
   -- "!": :restart would save and restore a session of its own too (:help :restart).
   vim.cmd("restart! source " .. vim.fn.fnameescape(file))
 end

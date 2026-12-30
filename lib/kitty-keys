@@ -12,7 +12,11 @@ line="include $repo/macos/kitty-keys.conf"
 # that is a link (to your dotfiles) stays one.
 strip() {
   local rest
-  rest="$(awk -v m="$marker" '$0 == m || /^include .*\/macos\/kitty-keys\.conf$/ { next } { print }' "$conf" | sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}')" || return 1
+  rest="$(awk -v m="$marker" '
+    $0 == m || /^include .*\/macos\/kitty-keys\.conf$/ { next }
+    { buf[NR] = $0; if ($0 ~ /[^[:space:]]/) last = NR }
+    END { for (i = 1; i <= last; i++) print buf[i] }
+  ' "$conf")" || return 1
   if [ -n "$rest" ]; then
     print -r -- "$rest" >"$conf"
   else

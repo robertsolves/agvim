@@ -16,26 +16,41 @@ source "$here/main-pane"
 main_tty="$(main_pane pane_tty)" main_cmd="$(main_pane pane_current_command)" main_path="$(main_pane pane_current_path)"
 
 rows() {
-  tmux list-windows -a -F "#{session_name}${tab}#{?#{@parent},#{@parent},-}${tab}#{window_id}${tab}#{?#{window_name},#{window_name},-}${tab}#{?#{@agent},#{@agent},-}${tab}#{?$main_cmd,$main_cmd,-}${tab}#{?#{@agent-state},#{@agent-state},-}${tab}#{?#{@attention},#{@attention},-}${tab}#{?$main_path,$main_path,-}${tab}$main_tty" 2>/dev/null |
-    while IFS=$tab read -r s parent win name agent cmd state attn dir tty; do
-      # Empty fields are "-": read would run two tabs together.
-      [ "$parent" = - ] && parent=""
-      [ "$agent" = - ] && agent=""
-      [ "$state" = - ] && state=""
-      [ "$attn" = - ] && attn=""
-      [ "$cmd" = - ] && cmd=""
-      [ "$dir" = - ] && dir=""
-      [ -n "$agent" ] || [ "$("$here/attention" kind "$tty" </dev/null)" = agent ] || continue
-      # Back at its shell: it ended.
-      [[ "$cmd" == (-|)(zsh|bash|fish|sh) ]] && state=ended
-      [ -n "$state" ] || state=running
-      [ -n "$attn" ] && state="$attn"
-      local where="$s"
-      [ -n "$parent" ] && where="$parent ⎇ ${s#$parent-wt-}"
-      local files
-      files="$(git -C "$dir" status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
-      printf '%s\t%s\t%-28s %-14s %-9s %s files\n' "$s" "$win" "$where" "${agent:-$cmd}" "$state" "$files"
-    done
+  local -A dirty_cache=()
+  local s parent win name agent cmd state attn dir tty is_agent files where
+  while IFS=$tab read -r s parent win name agent cmd state attn dir tty; do
+    # Empty fields are "-": read would run two tabs together.
+    [ "$parent" = - ] && parent=""
+    [ "$agent" = - ] && agent=""
+    [ "$state" = - ] && state=""
+    [ "$attn" = - ] && attn=""
+    [ "$cmd" = - ] && cmd=""
+    [ "$dir" = - ] && dir=""
+    is_agent=""
+    if [ -n "$agent" ]; then
+      is_agent=1
+    elif [[ "$cmd" != (nvim|vim|vi|lazygit) ]] && [ "$("$here/attention" kind "$tty" </dev/null)" = agent ]; then
+      is_agent=1
+    fi
+    [ -n "$is_agent" ] || continue
+    [ -n "$state" ] || state=running
+    [ -n "$attn" ] && state="$attn"
+    # Back at its shell (and no live agent wrapper running): it ended.
+    if [ -n "$agent" ] && [[ "$cmd" == (-|)(zsh|bash|fish|sh) ]] && [ "$("$here/attention" kind "$tty" </dev/null)" != agent ]; then
+      state=ended
+    fi
+    where="$s"
+    [ -n "$parent" ] && where="$parent ⎇ ${s#$parent-wt-}"
+    if [ -n "$dir" ]; then
+      if [ -z "${dirty_cache[$dir]+x}" ]; then
+        dirty_cache[$dir]="$(git -C "$dir" status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
+      fi
+      files="$dirty_cache[$dir]"
+    else
+      files=0
+    fi
+    printf '%s\t%s\t%-28s %-14s %-9s %s files\n' "$s" "$win" "$where" "${agent:-$cmd}" "$state" "$files"
+  done < <(tmux list-windows -a -F "#{session_name}${tab}#{?#{@parent},#{@parent},-}${tab}#{window_id}${tab}#{?#{window_name},#{window_name},-}${tab}#{?#{@agent},#{@agent},-}${tab}#{?$main_cmd,$main_cmd,-}${tab}#{?#{@agent-state},#{@agent-state},-}${tab}#{?#{@attention},#{@attention},-}${tab}#{?$main_path,$main_path,-}${tab}$main_tty" 2>/dev/null)
 }
 
 list="$(rows)"

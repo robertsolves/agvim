@@ -19,10 +19,34 @@ url="${AGVIM_URL:-https://github.com/robertsolves/agvim.git}"
 # and then puts the newest release here, as first-run would have. Sets made=1.
 newest() { g tag -l 'v*.*.*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1; }
 made=""
+run_timeout() {
+  local secs="$1"; shift
+  perl -e '
+    my $secs = shift @ARGV;
+    my $pid = fork();
+    die "fork failed" unless defined $pid;
+    if ($pid == 0) {
+      setpgrp(0, 0);
+      exec @ARGV;
+      exit 127;
+    }
+    $SIG{ALRM} = sub {
+      kill "TERM", -$pid;
+      sleep 1;
+      kill "KILL", -$pid;
+      exit 142;
+    };
+    alarm $secs;
+    waitpid($pid, 0);
+    alarm 0;
+    exit($? >> 8);
+  ' "$secs" "$@"
+}
+
 clone() {
-  [ ! -d "$repo/.git" ] || return 0
+  [ ! -e "$repo/.git" ] || return 0
   g init -q -b main && g remote add origin "$url" &&
-    perl -e 'alarm 10; exec @ARGV' git -C "$repo" fetch -q origin main --tags 2>/dev/null || {
+    run_timeout 10 git -C "$repo" fetch -q origin main --tags 2>/dev/null || {
     rm -rf "$repo/.git"
     return 1
   }
@@ -39,7 +63,7 @@ install() {
   if ! AGVIM_NO_LAUNCH=1 "$repo/install.sh" --no-brew --no-tools >/dev/null 2>&1; then
     print -r -- "The update didn't install fully. agvim update tries again."
   fi
-  perl -e 'alarm 120; exec @ARGV' nvim --headless "+Lazy! restore" +qa >/dev/null 2>&1
+  run_timeout 120 nvim --headless "+Lazy! restore" +qa >/dev/null 2>&1
   g checkout -- nvim/lazy-lock.json 2>/dev/null
 }
 if [ "$1" = --clone ]; then clone; exit; fi
@@ -47,7 +71,7 @@ if [ "$1" = --check ]; then
   exec >/dev/null 2>&1
   [ ! -f ~/.config/agvim/auto-update-off ] || exit 0
   [ "$(g rev-parse --abbrev-ref HEAD 2>/dev/null)" = main ] || exit 0
-  perl -e 'alarm 10; exec @ARGV' git -C "$repo" fetch -q origin --tags || exit 0
+  run_timeout 10 git -C "$repo" fetch -q origin --tags || exit 0
   latest="$(newest)"
   [ -n "$latest" ] && ! g merge-base --is-ancestor "$latest" HEAD && g merge-base --is-ancestor HEAD "$latest" || exit 0
   told=~/.config/agvim/update-told
@@ -61,7 +85,7 @@ fi
 clone || exit 1
 [ -z "$made" ] || { install; exit 0; }
 [ "$(g rev-parse --abbrev-ref HEAD 2>/dev/null)" = main ] || exit 1
-perl -e 'alarm 6; exec @ARGV' git -C "$repo" fetch -q origin --tags 2>/dev/null || exit 1
+run_timeout 6 git -C "$repo" fetch -q origin --tags 2>/dev/null || exit 1
 latest="$(newest)"
 [ -n "$latest" ] || exit 1
 g merge-base --is-ancestor "$latest" HEAD && exit 1 # has it already

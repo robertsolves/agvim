@@ -10,16 +10,33 @@ import Foundation
 let args = CommandLine.arguments
 
 if args.count >= 3 && !args[1].hasPrefix("-") {
+  final class DeliverDelegate: NSObject, NSUserNotificationCenterDelegate {
+    var delivered = false
+    func userNotificationCenter(_ center: NSUserNotificationCenter, didDeliver notification: NSUserNotification) {
+      delivered = true
+      CFRunLoopStop(CFRunLoopGetMain())
+    }
+  }
+  let center = NSUserNotificationCenter.default
+  let delegate = DeliverDelegate()
+  center.delegate = delegate
   let note = NSUserNotification()
   note.title = args[1]
   note.informativeText = args[2]
   if args.count >= 5 && !args[3].isEmpty && !args[4].isEmpty {
+    let ident = "\(args[3]):\(args[4])"
     note.userInfo = ["session": args[3], "window": args[4]]
-    note.identifier = "\(args[3]):\(args[4])"
+    note.identifier = ident
+    // Remove any stale delivered banner with the same id so macOS shows a new banner.
+    for old in center.deliveredNotifications where old.identifier == ident {
+      center.removeDeliveredNotification(old)
+    }
   }
-  NSUserNotificationCenter.default.deliver(note)
-  // Delivery happens on another connection: give it a moment before exiting.
-  RunLoop.main.run(until: Date(timeIntervalSinceNow: 1))
+  center.deliver(note)
+  let deadline = Date(timeIntervalSinceNow: 1.0)
+  while !delegate.delivered && Date() < deadline {
+    RunLoop.main.run(mode: .default, before: deadline)
+  }
   exit(0)
 }
 
@@ -47,9 +64,23 @@ final class ClickHandler: NSObject, NSApplicationDelegate, NSUserNotificationCen
     } else {
       proc.arguments = ["-c", "\"$HOME/.local/bin/agvim\" _projects front >/dev/null 2>&1"]
     }
-    try? proc.run()
-    proc.waitUntilExit()
-    NSApp.terminate(nil)
+    if (try? proc.run()) != nil {
+      DispatchQueue.global().async {
+        let timer = DispatchSource.makeTimerSource(queue: .global())
+        timer.schedule(deadline: .now() + 5.0)
+        timer.setEventHandler {
+          if proc.isRunning { proc.terminate() }
+        }
+        timer.resume()
+        proc.waitUntilExit()
+        timer.cancel()
+        DispatchQueue.main.async {
+          NSApp.terminate(nil)
+        }
+      }
+    } else {
+      NSApp.terminate(nil)
+    }
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
@@ -58,7 +89,7 @@ final class ClickHandler: NSObject, NSApplicationDelegate, NSUserNotificationCen
       return
     }
     // Give didActivate a brief window if macOS delivers the click via delegate instead.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
       self?.openTarget(from: nil)
     }
   }

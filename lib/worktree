@@ -101,12 +101,9 @@ show() {
 
 # The dot before a worktree's name: always there, so the row never changes width.
 # Grey nothing, green working, amber waiting for you, blue done (lib/attention).
-dot_of() {
-  local st colour
-  st="$(tmux list-windows -t "=$1" -F '#{@agent-state}' 2>/dev/null | awk '
-    $1 == "waiting" { w = 1 } $1 == "working" { k = 1 } $1 == "done" { d = 1 }
-    END { print (w ? "waiting" : (k ? "working" : (d ? "done" : ""))) }')"
-  case "$st" in
+dot_for_state() {
+  local colour
+  case "$1" in
     waiting) colour="#e5a54b" ;;
     working) colour="#7fbf7f" ;;
     done) colour="#61afef" ;;
@@ -119,21 +116,41 @@ dot_of() {
 # When there are too many worktrees to fit, slides a window around the active one
 # with clickable < and > markers, like tmux's status-format lists on the other rows.
 render() {
-  local p="$1" win shown out="" n=0 line s branch dir repo base dot
+  local p="$1" win shown out="" n=0 line s branch dir repo base dot origin
   win="$(bar list-windows -t '=projects' -F '#{window_id}	#{window_name}' 2>/dev/null | awk -F'\t' -v n="$p" '$2 == n { print $1 }')"
   [ -n "$win" ] || return 0
   shown="$(shown_in "$p")"
   [ -n "$shown" ] || shown="$p"
-  local main_dir main_branch
-  main_dir="$(head -1 "$store/$p" 2>/dev/null)"
-  if [ -z "$main_dir" ] || ! git -C "$main_dir" rev-parse --git-dir >/dev/null 2>&1; then
+  local main_dir="" main_branch d first_dir=""
+  if [ -r "$store/$p" ]; then
+    while IFS= read -r d || [ -n "$d" ]; do
+      [ -n "$d" ] || continue
+      [ -n "$first_dir" ] || first_dir="$d"
+      if [ -d "$d" ] && git -C "$d" rev-parse --git-dir >/dev/null 2>&1; then
+        main_dir="$d"
+        break
+      fi
+    done <"$store/$p"
+  fi
+  if [ -z "$main_dir" ]; then
     # Not a git repo (or a console): just its name, nothing to branch.
     local why=""
-    broken_link "$main_dir" >/dev/null && why=" #[fg=#e5a54b]broken .git link"
+    [ -n "$first_dir" ] && broken_link "$first_dir" >/dev/null && why=" #[fg=#e5a54b]broken .git link"
     bar set-option -w -t "$win" @wt " #[fg=#7f858e]${p//\#/##}$why"
     bar set-option -wu -t "$win" @wt-right
     return 0
   fi
+  # Fetch all window states in one tmux call instead of N+1.
+  local -A wt_rank=() wt_st=()
+  local ws wst r
+  while IFS=$'\t' read -r ws wst; do
+    [ -n "$wst" ] || continue
+    case "$wst" in waiting) r=3 ;; working) r=2 ;; *) r=1 ;; esac
+    if (( r > ${wt_rank[$ws]:-0} )); then
+      wt_rank[$ws]=$r
+      wt_st[$ws]="$wst"
+    fi
+  done < <(tmux list-windows -a -F '#{session_name}	#{@agent-state}' 2>/dev/null)
   main_branch="$(git -C "$main_dir" symbolic-ref --short -q HEAD || print main)"
   local -a rendered=() widths=()
   local active_idx=1 right="" right_w=0
@@ -154,12 +171,11 @@ render() {
     [ "$4" = 1 ] && w=$((w + 3))
     widths+=("$w")
   }
-  item w0 "$main_branch" "$(dot_of "$p")" 0 "$([ "$shown" = "$p" ] && print 1)"
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
+  item w0 "$main_branch" "$(dot_for_state "$wt_st[$p]")" 0 "$([ "$shown" = "$p" ] && print 1)"
+  while IFS=$'\t' read -r s branch dir repo base origin; do
+    [ -n "$s" ] || continue
     n=$((n + 1))
-    s="$(field "$line" 1)"; branch="$(field "$line" 2)"; dir="$(field "$line" 3)"; base="$(field "$line" 5)"
-    dot="$(dot_of "$s")"
+    dot="$(dot_for_state "$wt_st[$s]")"
     local is_active=""
     if [ "$shown" = "$s" ]; then
       is_active=1
@@ -318,6 +334,7 @@ sync() {
     local rs
     for rs in "${removed[@]}"; do
       [ "$(shown_in "$p")" = "$rs" ] && show "$p" "$p"
+      tmux set-option -t "=$rs:" @closing 1 2>/dev/null
       rm -rf -- "$store/.tabs/$rs"
       tmux has-session -t "=$rs" 2>/dev/null && "$lib/tab" end "=$rs" >/dev/null 2>&1
     done
@@ -354,17 +371,27 @@ step() {
 # "from main · 4 files · 2 commits", for the right of the row.
 # Takes either (project, session) from the bar or (dir, base) directly.
 stat() {
-  local dir="$1" base="$2" row files commits fork
-  if [ ! -d "$dir" ] && row="$(row_of "$1" "$2")" && [ -n "$row" ]; then
-    dir="$(field "$row" 3)"
-    base="$(field "$row" 5)"
+  local dir="$1" base="$2" main="" row files commits fork
+  local -a parts=()
+  if row="$(row_of "$1" "$2")" && [ -n "$row" ]; then
+    parts=("${(@ps:\t:)row}")
+    dir="$parts[3]"
+    main="$parts[4]"
+    base="$parts[5]"
   fi
   fork="$(git -C "$dir" merge-base "$base" HEAD 2>/dev/null)" || { print -r -- ""; return; }
-  files="$(git -C "$dir" diff --name-only "$fork" 2>/dev/null | wc -l | tr -d ' ')"
-  files=$((files + $(git -C "$dir" ls-files --others --exclude-standard 2>/dev/null | wc -l)))
+  local dlist ulist inc
+  dlist=("${(@f)$(git -C "$dir" diff --name-only "$fork" 2>/dev/null)}")
+  ulist=("${(@f)$(git -C "$dir" ls-files --others --exclude-standard 2>/dev/null)}")
+  files=0
+  [ -n "$dlist[1]" ] && files=$((files + ${#dlist}))
+  [ -n "$ulist[1]" ] && files=$((files + ${#ulist}))
   # And the included files (.env and the like) changed here, which git doesn't count.
-  local main="$(git -C "$dir" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
-  [ -z "$main" ] || files=$((files + $(changed_included "$main" "$dir" | wc -l)))
+  [ -n "$main" ] || main="$(git -C "$dir" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+  if [ -n "$main" ] && [ -f "$main/.worktreeinclude" ]; then
+    inc=("${(@f)$(changed_included "$main" "$dir")}")
+    [ -n "$inc[1]" ] && files=$((files + ${#inc}))
+  fi
   commits="$(git -C "$dir" rev-list --count "$fork..HEAD" 2>/dev/null)"
   print -r -- "from $base · $files file$([ "$files" = 1 ] || print s) · $commits commit$([ "$commits" = 1 ] || print s)"
 }
@@ -435,10 +462,14 @@ new() {
   if [ -z "$name" ]; then
     [ -t 0 ] || die "say what to call it: agvim worktree new <name>"
     # Type a new name, or pick a branch that isn't checked out anywhere yet.
-    local free pick
-    free="$(git -C "$main" for-each-ref --format='%(refname:short)' refs/heads | while IFS= read -r b; do
-      git -C "$main" worktree list --porcelain | grep -qxF "branch refs/heads/$b" || print -r -- "$b"
-    done)"
+    local -A checked_out=()
+    local wline b free pick
+    while IFS= read -r wline; do
+      [[ "$wline" == "branch refs/heads/"* ]] && checked_out[${wline#branch refs/heads/}]=1
+    done < <(git -C "$main" worktree list --porcelain 2>/dev/null)
+    free="$(while IFS= read -r b; do
+      [ -n "$checked_out[$b]" ] || print -r -- "$b"
+    done < <(git -C "$main" for-each-ref --format='%(refname:short)' refs/heads))"
     print -r -- "New worktree in $p, from $from."
     # Enter makes a branch of what you typed (with nothing typed, takes the highlighted
     # one); Tab takes the highlighted branch. Enter alone would pick a branch that
@@ -483,16 +514,19 @@ $installed}" | fzf --height=~15 --reverse --no-info --prompt="agent to start> ")
   dir="$top/$key"
   while [ -e "$dir" ]; do dir="$top-$n/$key"; n=$((n + 1)); done
   mkdir -p "${dir:h}"
-  acquire_lock "$p"
   if [ -n "$existing" ]; then
-    git -C "$main" worktree add -q "$dir" "$name" || { release_lock "$p"; die "git couldn't make the worktree"; }
+    git -C "$main" worktree add -q "$dir" "$name" || die "git couldn't make the worktree"
   else
-    git -C "$main" worktree add -q -b "$name" "$dir" "$from" || { release_lock "$p"; die "git couldn't make the worktree"; }
+    git -C "$main" worktree add -q -b "$name" "$dir" "$from" || die "git couldn't make the worktree"
   fi
   copy_included "$main" "$dir"
-  mkdir -p "$store/.worktrees"
-  print -r -- "$s	$name	$dir	$main	$from" >>"$(list_file "$p")"
-  release_lock "$p"
+  acquire_lock "$p" || die "worktrees list is busy, try again"
+  {
+    mkdir -p "$store/.worktrees"
+    print -r -- "$s	$name	$dir	$main	$from" >>"$(list_file "$p")"
+  } always {
+    release_lock "$p"
+  }
   start_session "$p" "$s"
   if [ "$agent" != none ] && [ -n "$agent" ]; then
     AW_NO_OPEN=1 "$lib/project" tab "$s" "$agent" >/dev/null 2>&1
@@ -554,6 +588,10 @@ close() {
         [ "$(shown_in "$p")" = "$s" ] && show "$p" "$p"
         tmux set-option -t "=$s:" @closing 1 2>/dev/null
         rm -rf -- "$store/.tabs/$s"
+        local w
+        for w in ${(f)"$(tmux list-windows -t "=$s" -F '#{window_id}' 2>/dev/null)"}; do
+          tmux set-option -wu -t "$w" @agent-state 2>/dev/null
+        done
         render "$p"
         print -r -- "Closed AgVim tabs for $branch (worktree kept)."
         "$lib/tab" end "=$s"
@@ -600,17 +638,21 @@ close() {
   [ "$(shown_in "$p")" = "$s" ] && show "$p" "$p"
   tmux set-option -t "=$s:" @closing 1 2>/dev/null
   rm -rf -- "$store/.tabs/$s"
-  acquire_lock "$p"
   git -C "$main" worktree remove --force "$dir" 2>/dev/null || { rm -rf -- "$dir"; git -C "$main" worktree prune; }
   if [ -z "$keep" ] && [ -n "$has_br" ]; then
     git -C "$main" branch -D "$branch" >/dev/null 2>&1
   fi
-  if [ -f "$(list_file "$p")" ]; then
-    awk -F'\t' -v s="$s" '$1 != s' "$(list_file "$p")" >"$(list_file "$p").tmp"
-    mv "$(list_file "$p").tmp" "$(list_file "$p")"
-    [ -s "$(list_file "$p")" ] || rm -f "$(list_file "$p")"
+  if acquire_lock "$p"; then
+    {
+      if [ -f "$(list_file "$p")" ]; then
+        awk -F'\t' -v s="$s" '$1 != s' "$(list_file "$p")" >"$(list_file "$p").$$.tmp"
+        mv "$(list_file "$p").$$.tmp" "$(list_file "$p")"
+        [ -s "$(list_file "$p")" ] || rm -f "$(list_file "$p")"
+      fi
+    } always {
+      release_lock "$p"
+    }
   fi
-  release_lock "$p"
   render "$p"
   print -r -- "Closed $branch${keep:+ (the branch is kept)}."
   # Last: run from a tab of that worktree, this script ends with it.

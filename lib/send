@@ -7,6 +7,7 @@
 # No text: what's piped in (cmd 2>&1 | agvim send). It goes to the agent tab you
 # used last in this project; with none, it asks which agent to start, and waits
 # for it. Neovim's Space a> and Space ae use it (configs/terminals.lua).
+[[ "$TMUX" == */projects,* ]] && unset TMUX
 lib="${0:A:h}"
 source "$lib/main-pane"
 main_tty="$(main_pane pane_tty)" main_cmd="$(main_pane pane_current_command)" main_id="$(main_pane pane_id)"
@@ -42,26 +43,42 @@ fi
 # Agent tabs (id, agent, name): started as one (@agent), or with an agent from
 # agents.tsv in front (lib/attention's fg_kind). Not any other program: a pager or
 # ssh would get the text, and the Enter after it.
-agents() {
-  local win agent name tty
-  tmux list-windows -t "$session" -F '#{window_id}	#{?#{@agent},#{@agent},-}	#{?#{window_name},#{window_name},-}	'"$main_tty" |
-    while IFS=$'\t' read -r win agent name tty; do
-      if [ "$agent" != - ] || [ "$("$lib/attention" kind "$tty" </dev/null)" = agent ]; then
-        print -r -- "$win	$agent	$name"
-      fi
-    done
-}
-
 win=""
-found="$(agents)"
+all_wins="$(tmux list-windows -t "$session" -F '#{window_id}	#{?#{@agent},#{@agent},-}	#{?#{window_name},#{window_name},-}	'"$main_tty"'	'"$main_cmd")"
+found=""
 if [ -n "$target" ]; then
-  win="$(print -r -- "$found" | awk -F'\t' -v t="$target" '$2 == t || $3 == t { print $1; exit }')"
-  [ -n "$win" ] || win="$(tmux list-windows -t "$session" -F '#{window_id}	#{window_name}' | awk -F'\t' -v t="$target" '$2 == t { print $1; exit }')"
+  while IFS=$'\t' read -r w agent name tty cmd; do
+    if [ "$agent" = "$target" ] || { [ "$agent" != - ] && [ "$name" = "$target" ]; }; then
+      win="$w"; break
+    fi
+  done <<<"$all_wins"
+  if [ -z "$win" ]; then
+    while IFS=$'\t' read -r w agent name tty cmd; do
+      [ "$agent" = - ] || continue
+      if [ "$name" = "$target" ]; then win="$w"; break; fi
+    done <<<"$all_wins"
+  fi
 fi
 if [ -z "$win" ] && [ -z "$target" ]; then
   last="$(tmux show-options -qv -t "$session" @last-agent)"
-  [ -n "$last" ] && print -r -- "$found" | cut -f1 | grep -qxF -- "$last" && win="$last"
-  [ -n "$win" ] || win="$(print -r -- "$found" | head -1 | cut -f1)"
+  # First check known @agent windows (no ps/attention forks).
+  while IFS=$'\t' read -r w agent name tty cmd; do
+    [ "$agent" != - ] || continue
+    found+="$w	$agent	$name"$'\n'
+    [ "$w" = "$last" ] && { win="$w"; break; }
+  done <<<"$all_wins"
+  # Only probe non-@agent windows if @last-agent didn't match an @agent window.
+  if [ -z "$win" ]; then
+    while IFS=$'\t' read -r w agent name tty cmd; do
+      [ "$agent" = - ] || continue
+      [[ "$cmd" == (nvim|vim|vi|lazygit) ]] && continue
+      if [ "$("$lib/attention" kind "$tty" </dev/null)" = agent ]; then
+        found+="$w	$agent	$name"$'\n'
+        [ "$w" = "$last" ] && { win="$w"; break; }
+      fi
+    done <<<"$all_wins"
+  fi
+  [ -n "$win" ] || [ -z "$found" ] || win="$(print -r -- "$found" | head -1 | cut -f1)"
 fi
 if [ -z "$win" ]; then
   # Nothing to send to: start one. -t names it; otherwise ask, when someone can answer.
@@ -88,9 +105,10 @@ if [ -z "$win" ]; then
 fi
 
 # Bracketed paste: several lines arrive as one paste, not as Enter after each.
-print -rn -- "$text" | tmux load-buffer -b agvim-send - || die "couldn't send"
+buf="agvim-send-$$"
+print -rn -- "$text" | tmux load-buffer -b "$buf" - || die "couldn't send"
 main="$(tmux display -p -t "$win" "$main_id")"
 [ -n "$main" ] || main="$win"
-tmux paste-buffer -p -d -b agvim-send -t "$main"
-tmux set-option -t "$session" @last-agent "$win"
+tmux paste-buffer -p -d -b "$buf" -t "$main"
+tmux set-option -t "$session:" @last-agent "$win"
 tmux select-window -t "$win" \; select-pane -t "$main" # ready for Enter, also from its notes

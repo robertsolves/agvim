@@ -12,6 +12,7 @@
 # While walking folders: Enter or double-click goes in, ../ goes up, the top row
 # picks the folder you're in.
 
+[[ "$TMUX" == */projects,* ]] && unset TMUX
 self="${0:A}"
 store="${0:A:h:h}/saved-projects"
 project="${0:A:h}/project"
@@ -20,29 +21,33 @@ tab=$'\t'
 # Every row is "<what it does><tab><what it shows>".
 rows() {
   print -r -- "new${tab}New project from a folder…"
-  # Not a console (bin/project): it stays one, even after being renamed (@console).
-  if [ -n "$AW_CURRENT" ] &&
+  # Not a console (bin/project) or agvim itself.
+  if [ -n "$AW_CURRENT" ] && [ "$AW_CURRENT" != agvim ] &&
     [ "$(tmux show-options -qv -t "=$AW_CURRENT:" @console 2>/dev/null)" != 1 ] &&
     [[ "$AW_CURRENT" != Shell\ <-> || -f "$store/$AW_CURRENT" ]]; then
     print -r -- "add${tab}Add a folder to $AW_CURRENT…"
   fi
-  local f
+  local f flines
   for f in "$store"/*(N.); do
-    print -r -- "open:${f:t}${tab}${f:t}  (${(j:, :)${(f)"$(sed "s#^$HOME#~#" "$f")"}})"
+    flines=(${(f)"$(<"$f")"})
+    flines=(${flines/#$HOME/~})
+    print -r -- "open:${f:t}${tab}${f:t}  (${(j:, :)flines})"
   done
 
-  local roots_file=~/.config/agvim/roots roots
+  local roots_file=~/.config/agvim/roots roots rlines
   if [ -f "$roots_file" ]; then
-    roots=(${(f)"$(sed "s#^~#$HOME#" "$roots_file")"})
+    rlines=(${(f)"$(<"$roots_file")"})
+    roots=(${rlines/#\~/$HOME})
   else
     roots=(~/Projects ~/Developer ~/code ~/Desktop)
   fi
-  roots=(${^roots}(N/)) # drop folders that don't exist
+  roots=(${^roots}(N-/)) # drop folders that don't exist (keep symlinks)
   [ "${#roots}" -gt 0 ] || return 0 # fd would search the folder you're in
   local markers='^(\.git|pubspec\.yaml|Cargo\.toml|Package\.swift|pyproject\.toml|package\.json)$'
   fd --hidden --max-depth 5 --type d --type f \
-     --exclude node_modules --exclude build --exclude target --exclude .dart_tool \
+     --exclude '.git/*' --exclude node_modules --exclude build --exclude target --exclude .dart_tool \
      --exclude .venv --exclude Pods --exclude .build --exclude .fvm --exclude ephemeral \
+     --exclude .next --exclude .gradle --exclude DerivedData \
      "$markers" "${roots[@]}" 2>/dev/null |
     sed -E 's#/(\.git|[^/]+)/?$##' | sort -u |
     grep -vxFf <(cat "$store"/*(N.) /dev/null) |
@@ -85,7 +90,7 @@ case "$1" in
     exit 0
     ;;
   --forget)
-    if [[ "$2" == open:* ]]; then
+    if [[ "$2" == open:* && "$2" != open:agvim ]]; then
       print -rn -- "Forget ${2#open:}? It stops, its folders stay. (y/N) " >/dev/tty
       read -r answer </dev/tty
       [[ "$answer" == [yY]* ]] && "$project" delete "${2#open:}"

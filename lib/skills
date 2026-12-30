@@ -49,21 +49,59 @@ folder_of() {
 
 # One line per skill or command: source, kind, name, description.
 catalog() {
-  local name where dir f n d
+  local name where dir
+  local -a skill_files=() cmd_files=()
   sources | while IFS=$tab read -r name where; do
     dir="$(folder_of "$name" "$where")" || continue
-    for f in "$dir"/skills/*/SKILL.md(N); do
-      n="${f:h:t}"
-      d="$(sed -n '2,/^---$/s/^description: *//p' "$f" | head -1 | sed 's/^>-*$//' | tr -d '"')"
-      [ -n "$d" ] || d="$(sed -n '/^description:/,/^[a-z_]*:/{/^  /p;}' "$f" | head -1 | sed 's/^ *//')"
-      print -r -- "$name${tab}skill${tab}$n${tab}${d:0:110}"
+    skill_files=("$dir"/skills/*/SKILL.md(N))
+    if (( $#skill_files )); then
+      awk -v src="$name" '
+        FNR == 1 {
+          if (prev != "") emit()
+          prev = FILENAME; in_fm = 0; in_desc = 0; desc = ""
+          n = FILENAME; sub(/\/SKILL\.md$/, "", n); sub(/.*\//, "", n)
+        }
+        FNR == 1 && $0 == "---" { in_fm = 1; next }
+        in_fm && $0 == "---" { in_fm = 0; in_desc = 0; next }
+        in_fm && /^description:/ {
+          d = $0; sub(/^description:[ \t]*/, "", d); gsub(/"/, "", d)
+          if (d == "" || d ~ /^>-*$/) { in_desc = 1 } else { desc = d; in_desc = 0 }
+          next
+        }
+        in_fm && in_desc {
+          if (/^  /) { d = $0; sub(/^ +/, "", d); if (desc == "") desc = d; in_desc = 0 }
+          else { in_desc = 0 }
+        }
+        END { if (prev != "") emit() }
+        function emit() {
+          print src "\tskill\t" n "\t" substr(desc, 1, 110)
+        }
+      ' "${skill_files[@]}"
+    fi
+    cmd_files=()
+    local cf cn
+    for cf in "$dir"/commands/*.md(N); do
+      cn="${cf:t:r}"
+      [ -d "$dir/skills/$cn" ] || cmd_files+=("$cf")
     done
-    for f in "$dir"/commands/*.md(N); do
-      n="${f:t:r}"
-      [ -d "$dir/skills/$n" ] && continue # the skill stands for it
-      d="$(sed -n '2,/^---$/s/^description: *//p' "$f" | head -1 | tr -d '"')"
-      print -r -- "$name${tab}command${tab}$n${tab}${d:0:110}"
-    done
+    if (( $#cmd_files )); then
+      awk -v src="$name" '
+        FNR == 1 {
+          if (prev != "") emit()
+          prev = FILENAME; in_fm = 0; desc = ""
+          n = FILENAME; sub(/.*\//, "", n); sub(/\.md$/, "", n)
+        }
+        FNR == 1 && $0 == "---" { in_fm = 1; next }
+        in_fm && $0 == "---" { in_fm = 0; next }
+        in_fm && /^description:/ && desc == "" {
+          d = $0; sub(/^description:[ \t]*/, "", d); gsub(/"/, "", d); desc = d
+        }
+        END { if (prev != "") emit() }
+        function emit() {
+          print src "\tcommand\t" n "\t" substr(desc, 1, 110)
+        }
+      ' "${cmd_files[@]}"
+    fi
   done
 }
 
@@ -72,11 +110,16 @@ project_dir() {
   git -C "$dir" rev-parse --show-toplevel 2>/dev/null || print -r -- "${dir:A}"
 }
 
+repo_of_installer() {
+  sed -n 's/^REPO=//p' "$1" | head -1 | tr -d '"'\'''
+}
+
 # What project $1 has from source $2 (its install.sh's options, or AgVim's list).
+# Optional $4 is a precomputed catalog string.
 installed_from() {
-  local dir="$1" name="$2" src="$3" repo
+  local dir="$1" name="$2" src="$3" all="$4" repo
   if [ -f "$src/install.sh" ]; then
-    repo="$(sed -n 's/^REPO=//p' "$src/install.sh" | head -1)"
+    repo="$(repo_of_installer "$src/install.sh")"
     [ -f "$dir/.agents/.installed/$repo.txt" ] || return 0
     local only
     only="$(sed -n 's/^only=//p' "$dir/.agents/.installed/$repo.options" 2>/dev/null)"
@@ -84,13 +127,13 @@ installed_from() {
       print -rl -- ${(s:,:)only}
     else
       # Installed whole, before AgVim chose for it: everything that's there.
-      catalog_of "$name" | cut -f3
+      [ -n "$all" ] || all="$(catalog)"
+      print -r -- "$all" | awk -F'\t' -v s="$name" '$1 == s { print $3 }'
     fi
   else
     [ -f "$dir/.agents/.installed/agvim-$name.names" ] && cat "$dir/.agents/.installed/agvim-$name.names"
   fi
 }
-catalog_of() { catalog | awk -F'\t' -v s="$1" '$1 == s'; }
 
 # Makes project $1 have exactly names $3... from source $2.
 apply() {
@@ -102,7 +145,7 @@ apply() {
   if [ -f "$src/install.sh" ]; then
     if [ "${#want}" -eq 0 ]; then
       local repo
-      repo="$(sed -n 's/^REPO=//p' "$src/install.sh" | head -1)"
+      repo="$(repo_of_installer "$src/install.sh")"
       [ -f "$dir/.agents/.installed/$repo.txt" ] || return 0
       bash "$src/install.sh" --project "$dir" --uninstall
     else
@@ -111,81 +154,91 @@ apply() {
     return
   fi
   # A plain folder: copy each into .agents/, link it into .claude/.
-  local list="$dir/.agents/.installed/agvim-$name.names" n
+  local list="$dir/.agents/.installed/agvim-$name.names" n matched
   for n in ${(f)"$(cat "$list" 2>/dev/null)"}; do
     rm -rf -- "$dir/.agents/skills/$n" "$dir/.agents/commands/$n.md" "$dir/.claude/skills/$n" "$dir/.claude/commands/$n.md"
   done
   mkdir -p "$dir/.agents/.installed"
   : >"$list"
   for n in "${want[@]}"; do
+    matched=""
     if [ -d "$src/skills/$n" ]; then
       mkdir -p "$dir/.agents/skills" "$dir/.claude/skills"
       rm -rf -- "$dir/.agents/skills/$n" "$dir/.claude/skills/$n"
       cp -R "$src/skills/$n" "$dir/.agents/skills/$n"
       ln -s "../../.agents/skills/$n" "$dir/.claude/skills/$n"
-    elif [ -f "$src/commands/$n.md" ]; then
+      matched=1
+    fi
+    if [ -f "$src/commands/$n.md" ]; then
       mkdir -p "$dir/.agents/commands" "$dir/.claude/commands"
       rm -f -- "$dir/.claude/commands/$n.md"
       cp "$src/commands/$n.md" "$dir/.agents/commands/$n.md"
       ln -s "../../.agents/commands/$n.md" "$dir/.claude/commands/$n.md"
-    else
-      continue
+      matched=1
     fi
+    [ -n "$matched" ] || continue
     print -r -- "$n" >>"$list"
   done
   [ -s "$list" ] || rm -f "$list"
   print -r -- "Done: ${#want} from $name."
 }
 
-# Adds (+) or removes (-) names in project $2.
+# Adds (+) or removes (-) specs in project $2. Each spec is either "source\tname" or "name".
 change() {
-  local op="$1" dir="$2"
-  shift 2
-  local all name kind n d src where
-  all="$(catalog)"
+  local op="$1" dir="$2" all="$3"
+  shift 3
+  local spec name n src where
+  [ -n "$all" ] || all="$(catalog)"
   typeset -A touched
-  for n in "$@"; do
-    name="$(print -r -- "$all" | awk -F'\t' -v n="$n" '$3 == n { print $1; exit }')"
+  for spec in "$@"; do
+    if [[ "$spec" == *$tab* ]]; then
+      name="${spec%%$tab*}"
+      n="${spec#*$tab}"
+    else
+      n="$spec"
+      name="$(print -r -- "$all" | awk -F'\t' -v n="$n" '$3 == n { print $1; exit }')"
+    fi
     [ -n "$name" ] || { print -r -- "agvim: no skill or command called $n in the library (agvim skills shows them)" >&2; continue; }
-    touched[$name]+=" $n"
+    touched[$name]+="${touched[$name]:+$'\n'}$n"
   done
   for name in "${(@k)touched}"; do
     where="$(sources | awk -F'\t' -v s="$name" '$1 == s { print $2 }')"
     src="$(folder_of "$name" "$where")" || continue
-    local have=(${(f)"$(installed_from "$dir" "$name" "$src")"})
-    local changes=(${=touched[$name]})
+    local have=(${(f)"$(installed_from "$dir" "$name" "$src" "$all")"})
+    local changes=(${(f)touched[$name]})
     if [ "$op" = + ]; then
       for n in "${changes[@]}"; do (( ${have[(Ie)$n]} )) || have+=("$n"); done
     else
-      for n in "${changes[@]}"; do have=("${(@)have:#$n}"); done
+      for n in "${changes[@]}"; do have=("${(@)have:#"$n"}"); done
     fi
     apply "$dir" "$name" "${have[@]}"
   done
 }
 
 pick() {
-  local dir="$1" all lines=() name kind n d mark src where
+  local dir="$1" all lines=() name kind n d mark src where key
   all="$(catalog)"
   [ -n "$all" ] || die "the library is empty: agvim skills source add <git url or folder>"
   typeset -A have
-  for name in ${(f)"$(sources | cut -f1)"}; do
-    where="$(sources | awk -F'\t' -v s="$name" '$1 == s { print $2 }')"
+  while IFS=$tab read -r name where; do
     src="$(folder_of "$name" "$where")" || continue
-    for n in ${(f)"$(installed_from "$dir" "$name" "$src")"}; do have[$n]=1; done
-  done
+    for n in ${(f)"$(installed_from "$dir" "$name" "$src" "$all")"}; do have["$name$tab$n"]=1; done
+  done < <(sources)
   while IFS=$tab read -r name kind n d; do
-    mark=" "; [ -n "$have[$n]" ] && mark="✓"
-    lines+=("$n${tab}$mark $(printf '%-30s %-8s %-15s' "$n" "$kind" "$name") $d")
+    key="$name$tab$n"
+    mark=" "; [ -n "$have[$key]" ] && mark="✓"
+    lines+=("$name:$n${tab}$mark $(printf '%-30s %-8s %-15s' "$n" "$kind" "$name") $d")
   done <<<"$all"
   local chosen
   chosen="$(print -rl -- "${lines[@]}" | fzf --multi --delimiter="$tab" --with-nth=2 --height=90% --reverse --no-info \
     --header="Project: $dir. Tab marks several, Enter adds them; a ✓ one is taken out." --prompt="skills> ")" || return 0
-  local add=() remove=()
-  for n in ${(f)"$(print -r -- "$chosen" | cut -f1)"}; do
-    if [ -n "$have[$n]" ]; then remove+=("$n"); else add+=("$n"); fi
+  local add=() remove=() k
+  for k in ${(f)"$(print -r -- "$chosen" | cut -f1)"}; do
+    name="${k%%:*}"; n="${k#*:}"
+    if [ -n "$have[$name$tab$n]" ]; then remove+=("$name$tab$n"); else add+=("$name$tab$n"); fi
   done
-  [ "${#add}" -eq 0 ] || change + "$dir" "${add[@]}"
-  [ "${#remove}" -eq 0 ] || change - "$dir" "${remove[@]}"
+  [ "${#add}" -eq 0 ] || change + "$dir" "$all" "${add[@]}"
+  [ "${#remove}" -eq 0 ] || change - "$dir" "$all" "${remove[@]}"
 }
 
 dir="" args=()
@@ -204,8 +257,8 @@ dir="$(project_dir "$dir")"
 
 case "$cmd" in
   "") pick "$dir" ;;
-  add) [ "${#args}" -gt 0 ] || die "usage: agvim skills add <name>..."; change + "$dir" "${args[@]}" ;;
-  remove) [ "${#args}" -gt 0 ] || die "usage: agvim skills remove <name>..."; change - "$dir" "${args[@]}" ;;
+  add) [ "${#args}" -gt 0 ] || die "usage: agvim skills add <name>..."; change + "$dir" "" "${args[@]}" ;;
+  remove) [ "${#args}" -gt 0 ] || die "usage: agvim skills remove <name>..."; change - "$dir" "" "${args[@]}" ;;
   list)
     sources | while IFS=$tab read -r name where; do
       src="$(folder_of "$name" "$where")" || continue
@@ -221,7 +274,7 @@ case "$cmd" in
     case "$args[1]" in
       add)
         [ -n "$args[2]" ] || die "usage: agvim skills source add <git url|folder> [name]"
-        where="$args[2]"
+        where="${args[2]%/}"
         [ -d "$where" ] && where="${where:A}"
         name="${args[3]:-${${where:t}%.git}}"
         [[ -n "$name" && "$name" != */* && "$name" != .* ]] || die "not a name for a source: $name"

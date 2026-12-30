@@ -6,8 +6,10 @@ return {
     -- .png/.jpg/.gif/.webp shows the picture. SVGs open as editable XML; Space pi
     -- shows the rendered image in a float. Needs ImageMagick for SVG/JPG.
     "folke/snacks.nvim",
-    lazy = false,
-    priority = 900,
+    cond = function()
+      return not vim.g.diff_only and #vim.api.nvim_list_uis() > 0
+    end,
+    event = { "BufReadPre *.png,*.jpg,*.jpeg,*.gif,*.bmp,*.webp,*.tiff,*.heic,*.avif,*.ico,*.icns" },
     opts = {
       image = {
         enabled = true,
@@ -38,6 +40,16 @@ return {
         end
       end
       require("snacks").setup(opts)
+      local buf = vim.api.nvim_get_current_buf()
+      local name = vim.api.nvim_buf_get_name(buf):lower()
+      local ext = name:match "%.([^.]+)$"
+      if ext and vim.tbl_contains(opts.image.formats, ext) then
+        vim.schedule(function()
+          if vim.api.nvim_buf_is_valid(buf) then
+            require("snacks.image.buf").attach(buf)
+          end
+        end)
+      end
     end,
     keys = keys.lazy {
       {
@@ -67,6 +79,20 @@ return {
     "HiPhish/rainbow-delimiters.nvim",
     event = "User FilePost",
     main = "rainbow-delimiters.setup",
-    opts = {},
+    opts = {
+      condition = function(bufnr)
+        if vim.bo[bufnr].buftype ~= "" then
+          return false
+        end
+        local name = vim.api.nvim_buf_get_name(bufnr)
+        if name ~= "" then
+          local st = vim.uv.fs_stat(name)
+          if st and st.size > 200 * 1024 then
+            return false
+          end
+        end
+        return true
+      end,
+    },
   },
 }

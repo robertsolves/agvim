@@ -20,28 +20,34 @@ mkdir -p "$APP/Contents/MacOS" "$PAYLOAD"
 cp "$ROOT/macos/app/Info.plist" "$APP/Contents/Info.plist"
 if [ -n "${AGVIM_VERSION:-}" ]; then
   plutil -replace CFBundleShortVersionString -string "$AGVIM_VERSION" "$APP/Contents/Info.plist"
+  plutil -replace CFBundleVersion -string "$AGVIM_VERSION" "$APP/Contents/Info.plist"
 fi
 cp "$ROOT/macos/app/launcher" "$APP/Contents/MacOS/AgVim"
 cp "$ROOT/macos/finder/AppIcon.icns" "$APP/Contents/Resources/"
 if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  git -C "$ROOT" ls-files -co --exclude-standard -z | while IFS= read -r -d '' file; do
-    [ -e "$ROOT/$file" ] || continue
-    mkdir -p "$PAYLOAD/$(dirname "$file")"
-    cp -pR "$ROOT/$file" "$PAYLOAD/$file" # -R keeps links as links
-  done
+  git -C "$ROOT" ls-files -co --exclude-standard -z |
+    while IFS= read -r -d '' file; do
+      if [ -e "$ROOT/$file" ] || [ -L "$ROOT/$file" ]; then
+        printf '%s\0' "$file"
+      fi
+    done | tar -C "$ROOT" --null -T - -cf - | tar -xf - -C "$PAYLOAD"
 else
   # A copy made from this app: no git yet, and nothing here to leave out.
   (cd "$ROOT" && tar --exclude ./dist --exclude ./saved-projects -cf - .) | tar -xf - -C "$PAYLOAD"
 fi
-codesign --force --sign "${AGVIM_SIGN_IDENTITY:--}" "$APP" 2>/dev/null
+if [ -n "${AGVIM_SIGN_IDENTITY:-}" ] && [ "$AGVIM_SIGN_IDENTITY" != "-" ]; then
+  codesign --force --options runtime --timestamp --sign "$AGVIM_SIGN_IDENTITY" "$APP"
+else
+  codesign --force --sign - "$APP" >/dev/null 2>&1
+fi
 echo "$APP"
 
 [ "${1:-}" = --app-only ] && exit 0
 
 STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 rm -f "$DIST/AgVim.dmg"
 hdiutil create -quiet -volname AgVim -srcfolder "$STAGE" -format UDZO "$DIST/AgVim.dmg"
-rm -rf "$STAGE"
 echo "$DIST/AgVim.dmg"

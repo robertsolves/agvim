@@ -20,12 +20,14 @@ git fetch -q origin main --tags
 ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null || stop "$tag exists already"
 
 echo "Running the tests. They use separate tmux servers."
+trap 'macos/finder/build.sh >/dev/null 2>&1 || true' EXIT
 tests/run.sh
-macos/finder/build.sh >/dev/null 2>&1 # the tests register their own copy
+macos/finder/build.sh >/dev/null 2>&1 # ensure the real copy stays registered
+trap - EXIT
 
 read -r -p "Publish AgVim $version for everyone? (y/N) " answer
 [[ "$answer" == [yY]* ]] || { echo "Nothing published."; exit 0; }
 git tag -a "$tag" -m "AgVim $version"
-git push -q origin "$tag"
+git push -q origin "$tag" || { git tag -d "$tag" >/dev/null; stop "couldn't push $tag"; }
 echo "Pushed $tag. GitHub is building it: gh run watch, or see"
 echo "https://github.com/robertsolves/agvim/actions"

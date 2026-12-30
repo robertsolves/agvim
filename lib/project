@@ -54,7 +54,7 @@ typeset -A by_id=(claude --resume agy --conversation freebuff --continue)
 # What a tab runs after an agent or a command of yours ends: a shell, so its output
 # stays and you can go on there. No longer an agent's tab (agvim send, the dots).
 # Neovim and lazygit tabs close instead; a project brings them back.
-then_shell='; tmux set-option -wu -t "$TMUX_PANE" @agent 2>/dev/null; exec "${SHELL:-/bin/zsh}" -l'
+then_shell="; tmux set-option -wu -t \"\$TMUX_PANE\" @agent 2>/dev/null; exec ${(q)lib}/shell"
 while IFS=$'\t' read -r key agent again where flags; do
   [[ "$key" == \#* ]] && continue
   [ "$flags" = - ] && flags=""
@@ -119,27 +119,43 @@ save_new() {
   print -r -- "$name"
 }
 
-# A Neovim tab for folder $2 in running project $1; prints the tab's name.
+# A Neovim tab for folder $2 in running project $1; prints the window id.
 folder_tab() {
-  local tab
+  local base tab n=2 existing win_id
+  existing="$(tmux list-windows -t "=$1" -F '#{window_name}' 2>/dev/null)"
   tab="$(clean "${2:t}")"
-  if tmux list-windows -t "=$1" -F '#{window_name}' | grep -qxF -- "$tab"; then
+  if print -r -- "$existing" | grep -qxF -- "$tab"; then
     tab="$(clean "${2:h:t}")_$tab"
   fi
+  base="$tab"
+  while print -r -- "$existing" | grep -qxF -- "$tab"; do
+    tab="${base}_$n"
+    n=$((n + 1))
+  done
   # "; true" keeps a shell above Neovim, like every tab that runs a program.
-  tmux new-window -d -t "=$1:" -n "$tab" -c "$2" "nvim .; true"
-  tmux set-option -w -t "=$1:=$tab" @folder "$2" # lib/tab: new shells start here
-  tmux set-option -w -t "=$1:=$tab" @folder_tab 1 # closing it takes the folder out
-  print -r -- "$tab"
+  win_id="$(tmux new-window -d -P -F '#{window_id}' -t "=$1:" -n "$tab" -c "$2" "nvim .; true")"
+  tmux set-option -w -t "$win_id" @folder "$2" # lib/tab: new shells start here
+  tmux set-option -w -t "$win_id" @folder_tab 1 # closing it takes the folder out
+  print -r -- "$win_id"
 }
 
 # Which program in resume is in the foreground on terminal $1, if any.
 program_on() {
-  local line words prog
-  ps -o stat=,command= -t "${1#/dev/}" 2>/dev/null | while IFS= read -r line; do
-    words=(${=line})
-    [[ "$words[1]" == *+* ]] || continue
-    shift words
+  local line stat comm args prog words
+  ps -o stat=,comm=,args= -t "${1#/dev/}" 2>/dev/null | while IFS= read -r line; do
+    line="${line#"${line%%[! ]*}"}"
+    stat="${line%% *}"
+    [[ "$stat" == *+* ]] || continue
+    line="${line#* }"
+    line="${line#"${line%%[! ]*}"}"
+    comm="${line%% *}"
+    args="${line#* }"
+    prog="${comm:t}"
+    if [ -n "$resume[$prog]" ]; then
+      print -r -- "$prog"
+      return 0
+    fi
+    words=(${=args})
     [[ "$words[2]" == -c && "${words[1]:t}" == *sh ]] && shift 2 words
     prog="${words[1]:t}"
     [[ "$prog" == (node|bun|deno|python*) ]] && prog="${words[2]:t}"
@@ -159,10 +175,10 @@ session_of() {
   case "$1" in
     claude | agy) [ "$3" = - ] || print -r -- "$3" ;;
     freebuff)
-      local p
-      for p in $(ps -o pid= -t "${2#/dev/}" 2>/dev/null); do
-        lsof -p "$p" -Fn 2>/dev/null | sed -n 's#^n.*/chats/\([^/]*\)/log\.jsonl$#\1#p'
-      done | head -1
+      local pids
+      pids=(${=$(ps -o pid= -t "${2#/dev/}" 2>/dev/null)})
+      (( $#pids )) || return 0
+      lsof -p "${(j:,:)pids}" -Fn 2>/dev/null | sed -n 's#^n.*/chats/\([^/]*\)/log\.jsonl$#\1#p' | head -1
       ;;
   esac
 }
@@ -171,14 +187,18 @@ session_of() {
 # saves must not undo. One save of a project at a time: an autosave halfway through
 # when close saves would delete what close wrote.
 save() {
-  local lock="$store/.tabs/.$1.lock" i got=""
+  local key="${1//[^[:alnum:]_-]/_}"
+  local lock="$store/.tabs/.$key.lock" i got=""
   mkdir -p "$store/.tabs"
   for i in {1..50}; do mkdir "$lock" 2>/dev/null && { got=1; break; }; sleep 0.1; done
   # Still there after 5 s: left by a save that was killed. Cleared, and taken.
   [ -n "$got" ] || { rmdir "$lock" 2>/dev/null; mkdir "$lock" 2>/dev/null && got=1; }
-  save_now "$@"
-  # Only the save that holds the lock takes it away.
-  [ -z "$got" ] || rmdir "$lock" 2>/dev/null
+  [ -n "$got" ] || return 0
+  {
+    save_now "$@"
+  } always {
+    rmdir "$lock" 2>/dev/null
+  }
   return 0
 }
 
@@ -193,29 +213,36 @@ save_now() {
   umask 077
   local dir="$store/.tabs/$1"
   mkdir -p "$dir"
-  rm -f "$dir"/*.vim(N) "$dir"/*.txt(N) # all made again below; closed tabs' would pile up
+  local -A kept=()
   local sessions="$(nvim_sessions_here)"
-  local idx win act layout folder pane where tty id named ftab colour told notes _ prog sid
+  local idx win act layout folder pane where tty id named ftab colour told notes _ prog sid f
   print -r -- "$rows" | while IFS=$'\t' read -r idx win act layout folder pane where tty id named ftab colour told notes _; do
     sid=-
     prog="$(program_on "$tty")" && {
       sid="$(session_of "$prog" "$tty" "${told:--}")"
       # Neovim keeps its open files, splits and cursors in a session file for its
       # pane (configs/session.lua); it comes back with them.
-      [ "$prog" != nvim ] || [ ! -s "$sessions/${id#%}.vim" ] ||
+      if [ "$prog" = nvim ] && [ -s "$sessions/${id#%}.vim" ]; then
         cp "$sessions/${id#%}.vim" "$dir/$idx.$pane.vim"
+        kept[$idx.$pane.vim]=1
+      fi
     } || {
       prog=-
       # Up to 2000 lines, without the blank ones at the end.
-      tmux capture-pane -p -e -J -S -2000 -t "$id" | sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}' >"$dir/$idx.$pane.txt"
+      tmux capture-pane -p -e -J -S -2000 -t "$id" | awk '{ buf[NR] = $0; if ($0 ~ /[^[:space:]]/) last = NR } END { for (i = 1; i <= last; i++) print buf[i] }' >"$dir/$idx.$pane.txt"
+      kept[$idx.$pane.txt]=1
     }
     # Drop empty notes so reopening doesn't show a yellow button for nothing.
     [ "$notes" = - ] || grep -q '[^[:space:]]' "$store/.notes/$notes.md" 2>/dev/null || notes=-
     # No field may be empty: IFS=$'\t' read joins two tabs in a row, and every
     # field after an empty one would move one column left.
     print -r -- "$idx	${win:-shell}	${act:-0}	${layout:--}	${folder:--}	${pane:-1}	${where:--}	${prog:--}	${named:--}	${ftab:--}	${colour:--}	${sid:--}	${notes:--}"
-  done >"$dir/tabs.tmp"
-  mv "$dir/tabs.tmp" "$dir/tabs"
+  done >"$dir/tabs.$$.tmp"
+  mv "$dir/tabs.$$.tmp" "$dir/tabs"
+  # Remove obsolete .vim/.txt files only after the new tabs index is safely in place.
+  for f in "$dir"/*.vim(N) "$dir"/*.txt(N); do
+    [ -n "$kept[${f:t}]" ] || rm -f -- "$f"
+  done
 }
 
 # Size of the bar's pane (for new/restored project sessions so nvim and lazygit
@@ -245,9 +272,11 @@ restore() {
   # "Continue the last conversation" for one tab of an agent at most, and none when
   # another of its tabs goes back to its own: it could be that same one.
   typeset -A taken
-  for prog sid in $(awk -F'\t' '{ print $8, ($12 == "" ? "-" : $12) }' "$dir/tabs" 2>/dev/null); do
-    [ "$sid" = - ] || taken[$prog]=1
-  done
+  if [ -r "$dir/tabs" ]; then
+    while IFS=$'\t' read -r _ _ _ _ _ _ _ prog _ _ _ sid _; do
+      [ -n "$sid" ] && [ "$sid" != - ] && taken[$prog]=1
+    done <"$dir/tabs"
+  fi
   while IFS=$'\t' read -r idx win act layout folder pane where prog named ftab colour sid notes; do
     [ "$where" != - ] && [ -d "$where" ] || where="$first"
     # Quit before it was saved, it's still the Neovim or lazygit tab.
@@ -269,16 +298,16 @@ restore() {
         taken[$prog]=1
       fi
     elif [ -s "$dir/$idx.$pane.txt" ]; then
-      cmd=("cat ${(q)dir}/$idx.$pane.txt; exec ${(q)${SHELL:-/bin/zsh}}")
+      cmd=("cat ${(q)dir}/$idx.$pane.txt; exec ${(q)lib}/shell")
     fi
     if [ "$idx" != "$prev" ]; then
-      if tmux has-session -t "=$name" 2>/dev/null; then
+      if [ -n "$prev" ]; then
         win_id="$(tmux new-window -d -P -F '#{window_id}' -t "=$name:" -n "$win" -c "$where" "${cmd[@]}")"
       else
         win_id="$(tmux new-session -d -P -F '#{window_id}' -s "$name" -n "$win" -x "$sz[1]" -y "$sz[2]" -c "$where" "${cmd[@]}")"
+        # Saves from the tmux hooks wait until every tab is back.
+        tmux set-option -t "=$name:" @restoring 1
       fi
-      # Saves from the tmux hooks wait until every tab is back.
-      [ "$prev" != "" ] || tmux set-option -t "$win_id" @restoring 1
       [ "$folder" = - ] || tmux set-option -w -t "$win_id" @folder "$folder"
       [ "$named" != 1 ] || tmux set-option -w -t "$win_id" @named 1
       [ "$ftab" != 1 ] || tmux set-option -w -t "$win_id" @folder_tab 1
@@ -296,7 +325,7 @@ restore() {
     tmux select-layout -t "$win_id" "$layout"
   done
   [ -z "$active" ] || tmux select-window -t "$active"
-  [ -z "$win_id" ] || tmux set-option -u -t "$win_id" @restoring
+  [ -z "$prev" ] || tmux set-option -u -t "=$name:" @restoring
 }
 
 # From tmux's hooks when a tab opens, closes, is renamed or split: saves session
@@ -342,7 +371,7 @@ start() {
   local folders=() wt=""
   if [ -f "$store/$1" ]; then
     folders=(${(f)"$(<"$store/$1")"})
-    folders=(${^folders}(N/)) # drop folders that don't exist any more
+    folders=(${^folders}(N-/)) # drop folders that don't exist any more (keep symlinks)
   else
     # A worktree of a project (lib/worktree): its one folder.
     # (/dev/null: with no lists, cat alone would wait on the terminal)
@@ -380,13 +409,13 @@ start() {
 # Tabs that were open before the colour, dot and worktree hooks existed get what
 # those give a new one: a colour, and the worktree row under the bar.
 tabs_catch_up() {
-  local win name
-  bar list-windows -t '=projects' -F '#{window_id}	#{window_name}' 2>/dev/null | while IFS=$'\t' read -r win name; do
-    "$lib/colours" next bar "$win"
+  local win name col
+  bar list-windows -t '=projects' -F '#{window_id}	#{window_name}	#{@colour}' 2>/dev/null | while IFS=$'\t' read -r win name col; do
+    [ -n "$col" ] || "$lib/colours" next bar "$win"
     "$lib/worktree" sync "$name" --render
   done
-  tmux list-windows -a -F '#{window_id}' 2>/dev/null | while read -r win; do
-    "$lib/colours" next work "$win"
+  tmux list-windows -a -F '#{window_id}	#{@colour}' 2>/dev/null | while IFS=$'\t' read -r win col; do
+    [ -n "$col" ] || "$lib/colours" next work "$win"
   done
   "$lib/attention" sync
   bar run-shell -b "${(q)lib}/attention watch --restart >/dev/null 2>&1; true" 2>/dev/null ||
@@ -403,7 +432,9 @@ refresh() {
   tmux source-file ~/.tmux.conf 2>/dev/null
   bar source-file "$conf" 2>/dev/null
   # Reload kitty (AgVim's own window and plain kitty) so Cmd key and link changes apply straight away.
-  pkill -USR1 -f '/(\.config/agvim/AgVim|kitty)\.app/Contents/MacOS/kitty' 2>/dev/null || true
+  if [ "${AGVIM_NO_SYSTEM:-0}" != 1 ]; then
+    pkill -USR1 -f '/(\.config/agvim/AgVim|kitty)\.app/Contents/MacOS/kitty' 2>/dev/null || true
+  fi
   tabs_catch_up
   # A paused Neovim (lib/pause) goes on, to restart like the others; out of sight, it
   # is paused again once it has.
@@ -436,20 +467,31 @@ refresh() {
 # temporary file first, so a save cut off halfway never leaves half a list.
 write_open() {
   mkdir -p "$store"
-  bar list-windows -t '=projects' -F '#{window_name}' >"$store/.open.tmp" 2>/dev/null &&
-    mv "$store/.open.tmp" "$store/.open"
-  bar display -p -t '=projects:' '#{window_name}' >"$store/.active.tmp" 2>/dev/null &&
-    mv "$store/.active.tmp" "$store/.active"
-  bar list-windows -t '=projects' -F '#{window_name}	#{@colour}' >"$store/.colours.tmp" 2>/dev/null &&
-    mv "$store/.colours.tmp" "$store/.colours"
-  rm -f "$store/.open.tmp" "$store/.active.tmp" "$store/.colours.tmp"
+  local rows line name col act active=""
+  local -a f=()
+  rows="$(bar list-windows -t '=projects' -F '#{window_name}	#{@colour}	#{window_active}' 2>/dev/null)" || return 0
+  : >"$store/.open.$$.tmp"
+  : >"$store/.colours.$$.tmp"
+  while IFS= read -r line; do
+    f=("${(@ps:\t:)line}")
+    name="$f[1]" col="$f[2]" act="$f[3]"
+    [ -n "$name" ] || continue
+    print -r -- "$name" >>"$store/.open.$$.tmp"
+    print -r -- "$name	$col" >>"$store/.colours.$$.tmp"
+    [ "$act" = 1 ] && active="$name"
+  done <<<"$rows"
+  mv "$store/.open.$$.tmp" "$store/.open"
+  mv "$store/.colours.$$.tmp" "$store/.colours"
+  if [ -n "$active" ]; then
+    print -r -- "$active" >"$store/.active.$$.tmp" && mv "$store/.active.$$.tmp" "$store/.active"
+  fi
 }
 
 # With the bar down: takes $1 out of what was open last time.
 forget_open() {
   [ -f "$store/.open" ] || return 0
-  grep -vxF -- "$1" "$store/.open" >"$store/.open.tmp"
-  mv "$store/.open.tmp" "$store/.open"
+  grep -vxF -- "$1" "$store/.open" >"$store/.open.$$.tmp"
+  mv "$store/.open.$$.tmp" "$store/.open"
   [ "$(cat "$store/.active" 2>/dev/null)" != "$1" ] || rm -f "$store/.active"
 }
 
@@ -458,16 +500,22 @@ rename_open() {
   local f
   for f in "$store/.open" "$store/.active"; do
     [ -f "$f" ] || continue
-    awk -v old="$1" -v new="$2" '{ print ($0 == old ? new : $0) }' "$f" >"$f.tmp"
-    mv "$f.tmp" "$f"
+    awk -v old="$1" -v new="$2" '{ print ($0 == old ? new : $0) }' "$f" >"$f.$$.tmp"
+    mv "$f.$$.tmp" "$f"
   done
+  if [ -f "$store/.colours" ]; then
+    awk -F'\t' -v OFS='\t' -v old="$1" -v new="$2" '{ if ($1 == old) $1 = new; print }' "$store/.colours" >"$store/.colours.$$.tmp"
+    mv "$store/.colours.$$.tmp" "$store/.colours"
+  fi
 }
 
 save_all() {
-  local s
-  for s in ${(f)"$(tmux list-sessions -F '#{session_name}' 2>/dev/null)"}; do
-    save "$s"
-  done
+  local s parent mine
+  while IFS=$'\t' read -r s parent mine; do
+    if [ "$mine" = 1 ] || [ "$parent" != - ] || [ -f "$store/$s" ]; then
+      save "$s"
+    fi
+  done < <(tmux list-sessions -F '#{session_name}	#{?#{@parent},#{@parent},-}	#{?#{@agvim},1,-}' 2>/dev/null)
   # Keep the list of what's open if the bar has just gone.
   bar has-session -t '=projects' 2>/dev/null && write_open
 }
@@ -484,20 +532,21 @@ close() {
     rm -rf "$store/.tabs/$1" # a console, not a project
   fi
   # Its worktrees (lib/worktree) close with it, saved the same way.
-  local wt wts=()
+  local wt wts=() end_targets=()
   wts+=(${(f)"$(tmux list-sessions -F '#{session_name}	#{@parent}' 2>/dev/null | awk -F'\t' -v p="$1" '$2 == p { print $1 }')"})
   [ ! -f "$store/.worktrees/$1" ] || wts+=(${(f)"$(cut -f1 "$store/.worktrees/$1")"})
   for wt in ${(u)wts}; do
     tmux has-session -t "=$wt" 2>/dev/null || continue
     tmux set-option -t "=$wt:" @closing 1 2>/dev/null
     save "$wt" closing
-    "$lib/tab" end "=$wt" # and all that runs in it (lib/tab)
+    end_targets+=("=$wt")
   done
-  # The bar's tab first: it starts its project again if it sees it stop.
+  # The bar's tab first: it starts its project again if it sees any session stop.
   local win="$2"
   [ -n "$win" ] || win="$(bar list-windows -t '=projects' -F '#{window_name}	#{window_id}' 2>/dev/null | awk -F'\t' -v n="$1" '$1 == n { print $2 }')"
   [ -z "$win" ] || bar kill-window -t "$win" 2>/dev/null
-  "$lib/tab" end "=$1"
+  end_targets+=("=$1")
+  "$lib/tab" end "${end_targets[@]}"
   if bar has-session -t '=projects' 2>/dev/null; then
     write_open
   else
@@ -546,12 +595,14 @@ new() {
 add() {
   local name="$1" dir tab=""
   check_name "$name"
+  [ "$name" != agvim ] || die "agvim holds only this repo: make a new project instead"
   dir="$(folder_of "$2")"
   mkdir -p "$store"
   # A session with no saved project yet: its own folder comes first.
   if [ ! -f "$store/$name" ]; then
     if tmux has-session -t "=$name" 2>/dev/null; then
       tmux display -p -t "=$name:" '#{session_path}' >"$store/$name"
+      tmux set-option -u -t "=$name:" @console 2>/dev/null
     else
       print -r -- "$dir" >"$store/$name" # a new project
     fi
@@ -567,7 +618,7 @@ add() {
       print -r -- "$((last + 1))	$(clean "${dir:t}")	0	-	$dir	1	$dir	nvim	-	1" >>"$store/.tabs/$name/tabs"
     fi
   fi
-  [ -n "$tab" ] && tmux select-window -t "=$name:=$tab"
+  [ -n "$tab" ] && tmux select-window -t "$tab"
   show "$name"
 }
 
@@ -598,7 +649,11 @@ finder_new() {
 }
 
 finder_add() {
-  local names=("$store"/*(N.:t)) name dir
+  local names=() f
+  for f in "$store"/*(N.:t); do
+    [ "$f" = agvim ] || names+=("$f")
+  done
+  local name dir
   if [ "${#names}" -eq 0 ]; then
     finder_new "$@"
     return
@@ -634,18 +689,20 @@ case "$cmd" in
     [ -f "$store/$1" ] || die "no project called $1"
     gone="${2:A}"
     grep -qxF -- "$gone" "$store/$1" || gone="$(folder_of "$2")" # a folder that's gone is still named as it was
-    grep -vxF -- "$gone" "$store/$1" >"$store/.tmp"
-    mv "$store/.tmp" "$store/$1"
+    remaining="$(grep -vxF -- "$gone" "$store/$1")"
+    [ -n "$remaining" ] || die "that's $1's last folder: use agvim delete $1 instead"
+    print -r -- "$remaining" >"$store/.$$.tmp" && mv "$store/.$$.tmp" "$store/$1"
     # Its tab goes now, and its saved tabs don't come back either.
     for win in ${(f)"$(tmux list-windows -t "=$1" -F '#{window_id}	#{@folder_tab}	#{@folder}' 2>/dev/null | awk -F'\t' -v f="$gone" '$2 == 1 && $3 == f { print $1 }')"}; do
       "$lib/tab" end "$win"
     done
     if [ -f "$store/.tabs/$1/tabs" ]; then
-      awk -F'\t' -v f="$gone" '$5 != f' "$store/.tabs/$1/tabs" >"$store/.tmp"
-      mv "$store/.tmp" "$store/.tabs/$1/tabs"
+      awk -F'\t' -v f="$gone" '$5 != f' "$store/.tabs/$1/tabs" >"$store/.tabs.$$.tmp"
+      mv "$store/.tabs.$$.tmp" "$store/.tabs/$1/tabs"
     fi
     ;;
   delete)
+    trap '' HUP
     check_name "$1"
     [ "$1" != agvim ] || die "agvim always stays: it's where you update it from"
     # If it's open it closes first; a project you've forgotten shouldn't keep running.
@@ -653,18 +710,20 @@ case "$cmd" in
     win="$(bar list-windows -t '=projects' -F '#{window_name}	#{window_id}' 2>/dev/null | awk -F'\t' -v n="$1" '$1 == n { print $2 }')"
     [ -z "$win" ] || bar kill-window -t "$win" 2>/dev/null
     tmux set-option -t "=$1:" @closing 1 2>/dev/null
-    "$lib/tab" end "=$1"
     # Its worktrees stop too and are forgotten (their folders and branches stay, as
     # they may hold work); a project made later under this name starts without them.
-    if [ -f "$store/.worktrees/$1" ]; then
-      for w in ${(f)"$(cut -f1 "$store/.worktrees/$1")"}; do
-        tmux set-option -t "=$w:" @closing 1 2>/dev/null
-        "$lib/tab" end "=$w"
-        rm -rf -- "$store/.tabs/$w"
-      done
-      rm -f -- "$store/.worktrees/$1"
-    fi
+    wts=()
+    wts+=(${(f)"$(tmux list-sessions -F '#{session_name}	#{@parent}' 2>/dev/null | awk -F'\t' -v p="$1" '$2 == p { print $1 }')"})
+    [ ! -f "$store/.worktrees/$1" ] || wts+=(${(f)"$(cut -f1 "$store/.worktrees/$1")"})
+    del_targets=("=$1")
+    for w in ${(u)wts}; do
+      tmux set-option -t "=$w:" @closing 1 2>/dev/null
+      del_targets+=("=$w")
+      rm -rf -- "$store/.tabs/$w"
+    done
+    rm -f -- "$store/.worktrees/$1"
     rm -rf -- "$store/$1" "$store/.tabs/$1"
+    "$lib/tab" end "${del_targets[@]}"
     if bar has-session -t '=projects' 2>/dev/null; then
       write_open
     else
@@ -698,12 +757,16 @@ case "$cmd" in
     [ "$1" != agvim ] || die "agvim keeps its name"
     new_name="$(clean "$2")"
     [ -n "$new_name" ] || die "that name has nothing usable in it"
+    [ "$new_name" != agvim ] || die "agvim keeps its name"
     [ ! -e "$store/$new_name" ] && ! tmux has-session -t "=$new_name" 2>/dev/null &&
       ! bar list-windows -t '=projects' -F '#{window_name}' 2>/dev/null | grep -qxF -- "$new_name" ||
       die "$new_name exists already"
     [ -f "$store/$1" ] || tmux has-session -t "=$1" 2>/dev/null || [ -s "$store/.tabs/$1/tabs" ] || die "no project called $1"
     [ ! -f "$store/$1" ] || mv "$store/$1" "$store/$new_name"
-    [ ! -d "$store/.tabs/$1" ] || mv "$store/.tabs/$1" "$store/.tabs/$new_name"
+    if [ -d "$store/.tabs/$1" ]; then
+      rm -rf -- "$store/.tabs/$new_name"
+      mv "$store/.tabs/$1" "$store/.tabs/$new_name"
+    fi
     tmux rename-session -t "=$1" "$new_name" 2>/dev/null
     # Its worktrees (lib/worktree) go with it: sessions "<project>-wt-<name>", their
     # saves, and its list of them.
@@ -715,6 +778,7 @@ case "$cmd" in
     done
     for wt in "$store/.tabs/$1-wt-"*(N/); do
       t="${wt:t}"
+      rm -rf -- "$store/.tabs/$new_name-wt-${t#$1-wt-}"
       mv "$wt" "$store/.tabs/$new_name-wt-${t#$1-wt-}"
     done
     if [ -f "$store/.worktrees/$1" ]; then
@@ -743,8 +807,10 @@ case "$cmd" in
       if [ -n "$launch[$1]" ]; then
         run="$launch[$1]"
         [ $# -gt 1 ] && run="$run ${(j: :)${(@q)@[2,-1]}}"
+      elif [ $# -gt 1 ]; then
+        run="${(j: :)${(@q)@}}"
       else
-        run="$*"
+        run="$1"
       fi
       win_id="$(tmux new-window -P -F '#{window_id}' -t "=$name:" -n "${1:t}" -c "$(tmux display -p -t "=$name:" '#{session_path}')" "$run$then_shell")"
       # An agent's tab is marked, for agvim send and the list of agents, whatever

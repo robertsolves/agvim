@@ -39,8 +39,12 @@ local mason_packages = {
 
 return {
   {
+    "b0o/SchemaStore.nvim",
+    lazy = true,
+  },
+
+  {
     "neovim/nvim-lspconfig",
-    dependencies = { "b0o/SchemaStore.nvim" },
     config = function()
       require "configs.lspconfig"
     end,
@@ -49,11 +53,23 @@ return {
   {
     "WhoIsSethDaniel/mason-tool-installer.nvim",
     dependencies = { "mason-org/mason.nvim" },
-    event = "VeryLazy",
-    cmd = { "MasonToolsInstall", "MasonToolsInstallSync", "MasonToolsUpdate" },
-    opts = { ensure_installed = mason_packages, run_on_start = true },
-    -- Loaded after VimEnter, which its own start-up check waits for, so start it here.
-    -- This is what installs the language servers the first time Neovim opens.
+    cmd = { "MasonToolsInstall", "MasonToolsInstallSync", "MasonToolsUpdate", "MasonToolsUpdateSync" },
+    opts = { ensure_installed = mason_packages, run_on_start = false },
+    -- Only load Mason when a tool is actually missing (zero idle CPU/RAM otherwise).
+    init = function()
+      if vim.g.diff_only or #vim.api.nvim_list_uis() == 0 then
+        return
+      end
+      local pkg_dir = vim.fn.stdpath "data" .. "/mason/packages/"
+      for _, pkg in ipairs(mason_packages) do
+        if not vim.uv.fs_stat(pkg_dir .. pkg) then
+          vim.schedule(function()
+            require("lazy").load { plugins = { "mason-tool-installer.nvim" } }
+          end)
+          break
+        end
+      end
+    end,
     config = function(_, opts)
       -- Mason builds Python tools with the first python3 on PATH. Homebrew's Python 3.15
       -- on macOS 26 makes venvs without pip (platform.mac_ver() is empty), so put an
@@ -90,10 +106,23 @@ return {
   {
     "nvim-treesitter/nvim-treesitter",
     branch = "main",
-    lazy = false,
+    event = { "BufReadPre", "BufNewFile" },
+    cmd = { "TSInstall", "TSUpdate", "TSUninstall" },
     build = ":TSUpdate",
     config = function()
-      require("nvim-treesitter").install(require "configs.treesitter_parsers")
+      if vim.g.diff_only or #vim.api.nvim_list_uis() == 0 then
+        return
+      end
+      local parser_dir = vim.fn.stdpath "data" .. "/site/parser/"
+      local missing = {}
+      for _, lang in ipairs(require "configs.treesitter_parsers") do
+        if not vim.uv.fs_stat(parser_dir .. lang .. ".so") then
+          missing[#missing + 1] = lang
+        end
+      end
+      if #missing > 0 then
+        require("nvim-treesitter").install(missing)
+      end
     end,
   },
 }

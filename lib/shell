@@ -7,7 +7,7 @@ here="${0:A:h}"
 export AGVIM_LIB="$here"
 sh="${SHELL:-/bin/zsh}"
 if [[ "${sh:t}" == zsh ]]; then
-  if [ -n "${ZDOTDIR+x}" ]; then
+  if [ -n "$ZDOTDIR" ]; then
     export AGVIM_USER_ZDOTDIR="$ZDOTDIR"
     export AGVIM_HAD_ZDOTDIR=1
   else
