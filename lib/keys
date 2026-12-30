@@ -372,6 +372,7 @@ build() {
   bind_action tab_new          tmux "" 'new-shell'
   bind_action tab_move_left    tmux "" 'swap-window -d -t :-1'
   bind_action tab_move_right   tmux "" 'swap-window -d -t :+1'
+  bind_action notes            tmux "" 'run-shell -b "~/.local/bin/agvim _notes toggle #{window_id} >/dev/null 2>&1; true"'
   bind_action resize_left      tmux -r 'resize-pane -L 5'
   bind_action resize_down      tmux -r 'resize-pane -D 5'
   bind_action resize_up        tmux -r 'resize-pane -U 5'
@@ -457,16 +458,16 @@ build() {
       if [ "$P_CMD" = 1 ]; then
         ngd_cmds+=("$P_KITTY")
       elif [ "$P_PREFIX" = 1 ]; then
-        add_tmux prefix "" "$P_TMUX" "if -F \"#{==:#{pane_current_command},nvim}\" \"send-keys $P_TMUX\" \"select-window -t :nvim ; send-keys -t :nvim $P_TMUX\""
+        add_tmux prefix "" "$P_TMUX" "if -F \"#{&&:#{==:#{pane_current_command},nvim},#{!=:#{@notes-pane},1}}\" \"send-keys $P_TMUX\" \"select-window -t :nvim ; select-pane -t :nvim.1 ; send-keys -t :nvim.1 $P_TMUX\""
       else
-        add_tmux root "" "$P_TMUX" "if -F \"#{==:#{pane_current_command},nvim}\" \"send-keys $P_TMUX\" \"select-window -t :nvim ; send-keys -t :nvim $P_TMUX\""
+        add_tmux root "" "$P_TMUX" "if -F \"#{&&:#{==:#{pane_current_command},nvim},#{!=:#{@notes-pane},1}}\" \"send-keys $P_TMUX\" \"select-window -t :nvim ; select-pane -t :nvim.1 ; send-keys -t :nvim.1 $P_TMUX\""
         [ -z "$ngd_wire" ] && [ -n "$P_WIRE" ] && ngd_wire="$P_WIRE"
       fi
     done
     if [ "${#ngd_cmds}" -gt 0 ]; then
       if [ -z "$ngd_wire" ]; then
         alloc_slot
-        add_tmux root "" "$A_TMUX" "select-window -t :nvim ; send-keys -t :nvim M-g"
+        add_tmux root "" "$A_TMUX" "select-window -t :nvim ; select-pane -t :nvim.1 ; send-keys -t :nvim.1 M-g"
         ngd_wire="$A_WIRE"
       fi
       local ck

@@ -26,6 +26,8 @@ After a stop, other programs, such as a dev server, come back as a shell, so sta
 
 **Tabs you can tell apart**: each tab's name has a colour of its own from the theme, and the icon next to it closes it. Closing a tab or a project stops everything started in it, also what would run on in the background, so nothing keeps working unseen. Each one shows its number, to go to it with Cmd and the number (keys below); the numbers of the row Cmd goes to are lit, dark on light, and clicking a tab in a row makes it that row. Right-click a tab to rename it or give it another colour; drag it, or press Alt-Shift-Left / Right, to move it. Projects at the top work the same way. Or double-click a tab, project or worktree: it gets a `*`, and Left / Right move it, Delete closes it (asking first) and r renames it, until you press any other key. A worktree is named by its branch, so it can't be renamed.
 
+**Notes beside any tab.** Cmd-Shift-N (Alt-Shift-N in any terminal), or **Notes** at the end of the bottom line, opens a panel next to the tab you're on, for what you want to come back to while an agent or a build works; the same again collapses it. Every tab has its own, collapsed until you open it, saved as you type and back with the project. You can type straight away. Highlighting with the mouse copies when you let go, Delete removes what's highlighted, and it's a small Neovim, so Vim's keys work. Ctrl-h goes back to the tab, Ctrl-l to the notes. **Notes** is yellow when a tab has some. Closing a tab keeps its notes: `agvim notes list` shows all of them and where each file is, in `saved-projects/.notes`, readable only by you.
+
 **Working with agents**:
 
 - **A dot that shows what each tab is doing.** Green while its agent or command is working, amber when the agent is waiting for your answer, blue when it has finished, grey otherwise; its project at the top shows the busiest of its tabs. Amber stays until you answer, and blue until the agent starts again (for a command, until you look at its tab). When an agent needs you or finishes and AgVim isn't the window in front, you get a notification too, from AgVim with its icon; clicking it brings AgVim to the front. Claude says exactly when (its hooks, set up for you); other agents are read from what their screen does, and Codex and others that ring the terminal bell when they finish show it straight away.
@@ -50,6 +52,7 @@ All workspace and Neovim keybindings live in one file, [keys.conf](../keys.conf)
 | Cmd-O / Cmd-B then a number or Left / Right | go to or step through projects / worktrees, whatever row is lit (Ctrl-Space o / b then a number or Left / Right) |
 | Alt-t | new shell tab |
 | Alt-Shift-Left / Right | move this tab |
+| Cmd-Shift-N, Alt-Shift-N | open or collapse this tab's notes (or Ctrl-Space then N) |
 | Alt-Shift-B | new worktree |
 | Ctrl-Space then a / m | every running agent / merge this worktree |
 | Alt-Shift-[ / ] | previous / next project |
@@ -89,6 +92,8 @@ agvim agents --running       # every running agent: Enter goes there
 cat log | agvim send         # into the prompt of the agent you used last, unsent
 agvim tabs -p work           # the tabs of a project
 agvim name build server      # rename the tab you're in
+agvim notes                  # open or collapse the notes beside the tab you're in
+agvim notes list             # everything you've noted, also in closed tabs
 agvim shell                  # a terminal outside any project
 
 # Agents

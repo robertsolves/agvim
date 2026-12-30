@@ -1,0 +1,4 @@
+# Sourced. main_pane <variable> is the tmux format for that variable of a tab's own pane.
+# On its own, #{pane_tty} for a tab is that of the pane you're in, which is the notes
+# while you type in them (lib/notes); @main says which pane is the tab's then.
+main_pane() { print -r -- "#{?#{@main},#{P:#{?#{==:#{pane_id},#{@main}},#{$1},}},#{$1}}"; }

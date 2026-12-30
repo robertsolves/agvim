@@ -15,9 +15,9 @@ row() { o capture-pane -p -t o | sed -n 20p; }
 cur() { tmux display -p -t '=P:' '#{window_index} #{window_name} mode=#{pane_in_mode}'; }
 click() { o send-keys -t o -l $'\e[<'"0;$1;20M"; o send-keys -t o -l $'\e[<'"0;$1;20m"; sleep 0.6; }
 row; cur
-echo "click >"; click 70; cur; for n in {1..6}; do click 70; done; row; cur
+echo "click >"; click 60; cur; for n in {1..6}; do click 60; done; row; cur
 echo "click <"; click 2; cur
-n=$(tmux list-windows -t '=P' | wc -l); echo "click + Shell (windows $n)"; click 75; echo "windows $(tmux list-windows -t '=P' | wc -l)"; cur; row
-for i in {15..3}; do tmux kill-window -t "=P:$i" 2>/dev/null; done; sleep .4; r=$(row); print -r -- "few: ${r%% #}"; t=$(print -r -- "$r" | sed -E 's/ +$//'); n=$(tmux list-windows -t '=P' | wc -l); click $(( ${#t} - 2 )); echo "+ Shell with few tabs: $n -> $(tmux list-windows -t '=P' | wc -l)"; cur
+n=$(tmux list-windows -t '=P' | wc -l); echo "click + Shell (windows $n)"; click 66; echo "windows $(tmux list-windows -t '=P' | wc -l)"; cur; row
+for i in {15..3}; do tmux kill-window -t "=P:$i" 2>/dev/null; done; sleep .4; r=$(row); print -r -- "few: ${r%% #}"; t=${r%%+ Shell*}; n=$(tmux list-windows -t '=P' | wc -l); click $(( ${#t} + 4 )); echo "+ Shell with few tabs: $n -> $(tmux list-windows -t '=P' | wc -l)"; cur
 o kill-server; tmux kill-server
 print $base

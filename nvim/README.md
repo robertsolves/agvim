@@ -61,6 +61,7 @@ Leader is Space. `Space` then wait shows every key (which-key). `Space ch` opens
 | `]h` `[h`, `Space gs` / `Space gu` / `Space gw` | next/previous change, stage / undo change / word diff |
 | Tab or Alt-l, Alt-n / Alt-p, Alt-e | accept an AI suggestion, next / previous, dismiss (`agvim ai` chooses the source) |
 | `Space tn`, Alt-t or `+ Shell` | new full-screen shell tab |
+| Cmd-Shift-N, Alt-Shift-N or `Notes` | the notes beside this tab (a small Neovim of its own, `notes.lua`) |
 | Alt-. / Alt-, / `Space tr` | next / previous / rename terminal |
 | Cmd-1..9 (Cmd-1 Cmd-2 quickly for 12); Cmd-0; Cmd-B / Cmd-O then a number. In other terminals Ctrl-Space then the number, 0, b or o | go to the one showing that number on the row whose numbers are lit (tabs at first); light the next row (tabs, worktrees, projects; clicking a tab in a row lights that row too); go to that worktree / project |
 | double-click a tab, project or worktree | it gets a `*`: Left / Right move it, Delete closes it (asks), r renames it (not a worktree); any other key is done |

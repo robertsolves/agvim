@@ -8,6 +8,8 @@
 # used last in this project; with none, it asks which agent to start, and waits
 # for it. Neovim's Space a> and Space ae use it (configs/terminals.lua).
 lib="${0:A:h}"
+source "$lib/main-pane"
+main_tty="$(main_pane pane_tty)" main_cmd="$(main_pane pane_current_command)" main_id="$(main_pane pane_id)"
 die() { print -r -- "agvim: $1" >&2; exit 1; }
 
 target="" session=""
@@ -42,7 +44,7 @@ fi
 # ssh would get the text, and the Enter after it.
 agents() {
   local win agent name tty
-  tmux list-windows -t "$session" -F '#{window_id}	#{?#{@agent},#{@agent},-}	#{?#{window_name},#{window_name},-}	#{pane_tty}' |
+  tmux list-windows -t "$session" -F '#{window_id}	#{?#{@agent},#{@agent},-}	#{?#{window_name},#{window_name},-}	'"$main_tty" |
     while IFS=$'\t' read -r win agent name tty; do
       if [ "$agent" != - ] || [ "$("$lib/attention" kind "$tty" </dev/null)" = agent ]; then
         print -r -- "$win	$agent	$name"
@@ -79,7 +81,7 @@ if [ -z "$win" ]; then
   [ -n "$win" ] || die "couldn't start $agent"
   # Until it's running and has drawn its prompt.
   for i in {1..40}; do
-    [[ "$(tmux display -p -t "$win" '#{pane_current_command}')" == (-|)(zsh|bash|fish|sh) ]] || break
+    [[ "$(tmux display -p -t "$win" "$main_cmd")" == (-|)(zsh|bash|fish|sh) ]] || break
     sleep 0.25
   done
   sleep 2
@@ -87,6 +89,8 @@ fi
 
 # Bracketed paste: several lines arrive as one paste, not as Enter after each.
 print -rn -- "$text" | tmux load-buffer -b agvim-send - || die "couldn't send"
-tmux paste-buffer -p -d -b agvim-send -t "$win"
+main="$(tmux display -p -t "$win" "$main_id")"
+[ -n "$main" ] || main="$win"
+tmux paste-buffer -p -d -b agvim-send -t "$main"
 tmux set-option -t "$session" @last-agent "$win"
-tmux select-window -t "$win"
+tmux select-window -t "$win" \; select-pane -t "$main" # ready for Enter, also from its notes

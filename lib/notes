@@ -1,0 +1,144 @@
+#!/bin/zsh
+# notes: a panel of notes beside any tab, for what you want to come back to while an
+# agent or a build works. Collapsed until you open it, and each tab has its own.
+#
+#   notes [toggle] [window]   open the notes of a tab (default: the one you're in), or
+#                             collapse them: Cmd-Shift-N, or Notes on the tab line
+#   notes list                everything you've noted, also in tabs you've closed
+#   notes tidy                from tmux's hooks when a pane ends: a tab with only its
+#                             notes left closes, and notes with nothing in them go
+#
+# The panel is a pane with a small Neovim of its own (nvim/notes.lua), which saves as
+# you type. A tab's notes are the file saved-projects/.notes/<id>.md, with the id on the
+# tab (@notes) and saved with it (lib/project), so they come back with the project.
+# Closing a tab keeps the file.
+#
+# While the panel is open, @main is the tab's own pane (lib/main-pane), so its title,
+# its dot and agvim send stay with its program when you're typing notes.
+#
+# Used as `agvim _notes`. toggle and tidy print nothing and exit 0: tmux runs them.
+[[ "$TMUX" == */projects,* ]] && unset TMUX
+lib="${0:A:h}"
+repo="${lib:h}"
+dir="$repo/saved-projects/.notes"
+
+# The file of notes $1, if that's an id it could have made.
+file_of() { [[ "$1" == [A-Za-z0-9_]* && "$1" != *[^A-Za-z0-9_-]* ]] && print -r -- "$dir/$1.md"; }
+has_text() { grep -q '[^[:space:]]' "$1" 2>/dev/null; }
+
+toggle() {
+  local win="$1" row f
+  [ -n "$win" ] || win="$(tmux display -p ${TMUX_PANE:+-t} ${TMUX_PANE:+"$TMUX_PANE"} '#{window_id}')"
+  row="$(tmux display -p -t "$win" '#{window_id}	#{pane_id}	#{window_width}	#{?#{@notes},#{@notes},-}	#{?#{@main},#{@main},-}	#{session_name}	#{window_name}')"
+  f=("${(@ps:\t:)row}")
+  win="$f[1]"
+  [ -n "$win" ] || return 0
+  local open=(${(f)"$(tmux list-panes -t "$win" -F '#{?#{@notes-pane},#{pane_id},}')"})
+  if (( $#open )); then
+    collapse "$win" "$f[5]" $open
+    return 0
+  fi
+  local id="$f[4]" file
+  file="$(file_of "$id")"
+  if [ -z "$file" ]; then
+    # Named after the tab, to know it by once the tab is closed.
+    id="${${f[6]}//[^A-Za-z0-9]/_}_${${f[7]}//[^A-Za-z0-9]/_}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+    file="$dir/$id.md"
+  fi
+  # Notes can be private: only you can read them.
+  umask 077
+  mkdir -p "$dir"
+  [ -e "$file" ] || : >"$file"
+  # A third of the tab, but at most 70 columns.
+  local width=$((f[3] / 3))
+  (( width < 30 )) && width=$((f[3] / 2 < 30 ? f[3] / 2 : 30))
+  (( width > 70 )) && width=70
+  # All in one go, so nothing sees the panel without its marks.
+  tmux set-option -w -t "$win" @notes "$id" \; \
+    set-option -w -t "$win" @main "$f[2]" \; \
+    set-option -wF -t "$win" @notes-layout '#{window_layout}' \; \
+    split-window -h -f -l "$width" -t "$f[2]" -c '#{pane_current_path}' \
+    "exec nvim -i NONE -u ${(q)repo}/nvim/notes.lua -- ${(q)file}" \; \
+    set-option -p @notes-pane 1 \; \
+    set-option -p window-style 'bg=#141518,fg=#e6e8eb' || tidy
+}
+
+# Closes the panel ($3...) of tab $1, and lets tidy restore the panes as they were.
+collapse() {
+  local win="$1" main="$2" p
+  shift 2
+  [ "$main" = - ] || tmux select-pane -t "$main"
+  for p in "$@"; do tmux kill-pane -t "$p"; done
+  tidy
+}
+
+tidy() {
+  local line f file win main layout
+  typeset -A notes others ids mains
+  for line in ${(f)"$(tmux list-panes -a -F '#{window_id}	#{pane_id}	#{?#{@notes-pane},1,-}	#{?#{@main},#{@main},-}	#{?#{@notes},#{@notes},-}')"}; do
+    f=("${(@ps:\t:)line}")
+    if [ "$f[3]" = 1 ]; then notes[$f[1]]="$f[2]"; else others[$f[1]]+=" $f[2]"; fi
+    mains[$f[1]]="$f[4]" ids[$f[1]]="$f[5]"
+  done
+  for win main in "${(@kv)mains}"; do
+    if [ -n "$notes[$win]" ]; then
+      if [ -z "$others[$win]" ]; then
+        if [ "$ids[$win]" != - ]; then
+          file="$(file_of "$ids[$win]")"
+          [ -z "$file" ] || has_text "$file" || rm -f -- "$file"
+        fi
+        tmux kill-window -t "$win" # its program has ended, which closes a tab
+      elif [[ " $others[$win] " != *" $main "* ]]; then
+        tmux set-option -w -t "$win" @main "${${=others[$win]}[1]}"
+      fi
+      continue
+    fi
+    if [ "$main" != - ]; then
+      layout="$(tmux show-options -wqv -t "$win" @notes-layout)"
+      tmux set-option -wu -t "$win" @main \; set-option -wu -t "$win" @notes-layout
+      # Refused by tmux when the tab was split meanwhile, and then it stays as it is.
+      [ -z "$layout" ] || tmux select-layout -t "$win" "$layout"
+    fi
+    [ "$ids[$win]" != - ] || continue
+    file="$(file_of "$ids[$win]")"
+    if [ -z "$file" ] || ! has_text "$file"; then
+      [ -z "$file" ] || rm -f -- "$file"
+      tmux set-option -wu -t "$win" @notes
+    fi
+  done
+}
+
+list() {
+  local f line cells first where found=""
+  typeset -A tab_of
+  for line in ${(f)"$(tmux list-windows -a -F '#{?#{@notes},#{@notes},-}	#{session_name} · #{window_name}' 2>/dev/null)"}; do
+    [[ "$line" == -$'\t'* ]] || tab_of[${line%%$'\t'*}]="${line#*$'\t'}"
+  done
+  for f in "$repo"/saved-projects/.tabs/*/tabs(N); do
+    ! tmux has-session -t "=${${f:h}:t}" 2>/dev/null || continue # its tabs are above
+    while IFS= read -r line; do
+      cells=("${(@ps:\t:)line}")
+      [ -n "$cells[13]" ] && [ "$cells[13]" != - ] && [ -z "$tab_of[$cells[13]]" ] &&
+        tab_of[$cells[13]]="${${f:h}:t} · $cells[2]"
+    done <"$f"
+  done
+  for f in "$dir"/*.md(N.om); do
+    has_text "$f" || continue
+    found=1
+    where="${tab_of[${f:t:r}]:-${${f:t:r}%-*} (closed)}"
+    first="$(grep -m1 '[^[:space:]]' "$f")"
+    print -r -- "$where: ${first[1,70]}"
+    print -r -- "    $f"
+  done
+  [ -n "$found" ] || print -r -- "No notes yet. Cmd-Shift-N, or Notes on the tab line, opens a tab's."
+}
+
+case "$1" in
+  toggle) exec >/dev/null 2>&1; toggle "$2"; exit 0 ;;
+  tidy) exec >/dev/null 2>&1; tidy; exit 0 ;;
+  list) list ;;
+  *)
+    sed -n '2,11p' "${0:A}" | sed 's/^# \{0,1\}//'
+    [ "$1" = -h ] || [ "$1" = --help ]
+    ;;
+esac

@@ -23,6 +23,8 @@
 #                                      --running: every agent tab, to jump to one
 #   agvim send [-t tab] [-p name] [text] put text (or what's piped in) in an agent's prompt
 #   agvim name <text>                rename the tab you're in; agents won't change it
+#   agvim notes [list]               open or collapse the notes beside the tab you're in;
+#                                      list: everything you've noted, in any tab
 #   agvim shell                      a terminal of its own, outside any project
 #
 # Agents
@@ -671,6 +673,16 @@ case "$cmd" in
       *) die "usage: agvim pause [on|off|<seconds>]" ;;
     esac
     ;;
+  notes)
+    case "$1" in
+      "")
+        [ -n "$TMUX_PANE" ] && [[ "$TMUX" != */projects,* ]] || die "run it in a tab, or: agvim notes list"
+        exec "$lib/notes" toggle
+        ;;
+      list) exec "$lib/notes" list ;;
+      *) die "usage: agvim notes [list]" ;;
+    esac
+    ;;
   autoupdate)
     off=~/.config/agvim/auto-update-off
     case "$1" in
@@ -688,7 +700,7 @@ case "$cmd" in
     print -r -- "version $(git -C "$repo" describe --tags --always 2>/dev/null || print unknown)"
     ;;
   help | -h | --help) help ;;
-  _p | _project | _projects | _open-project | _tab | _gd | _attention | _colours | _worktree | _send | _running | _skills | _init | _jump | _kitty-keys | _keys | _shell | _pause) exec "$lib/${cmd#_}" "$@" ;;
+  _p | _project | _projects | _open-project | _tab | _gd | _attention | _colours | _worktree | _send | _running | _skills | _init | _jump | _kitty-keys | _keys | _shell | _pause | _notes) exec "$lib/${cmd#_}" "$@" ;;
   *)
     print -r -- "agvim: no command called $cmd. See agvim help" >&2
     exit 1

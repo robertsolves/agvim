@@ -188,15 +188,15 @@ save_now() {
   [ "$(tmux show-options -qv -t "=$1:" @restoring 2>/dev/null)" != 1 ] || return 0
   [ "$2" = closing ] || [ "$(tmux show-options -qv -t "=$1:" @closing 2>/dev/null)" != 1 ] || return 0
   local rows
-  rows="$(tmux list-panes -s -t "=$1" -F '#{window_index}	#{?#{window_name},#{window_name},shell}	#{window_active}	#{window_layout}	#{?#{@folder},#{@folder},-}	#{pane_index}	#{?#{pane_current_path},#{pane_current_path},-}	#{pane_tty}	#{pane_id}	#{?#{@named},1,-}	#{?#{@folder_tab},1,-}	#{?#{@colour},#{@colour},-}	#{?#{@agent-session},#{@agent-session},-}' 2>/dev/null)"
+  rows="$(tmux list-panes -s -t "=$1" -F '#{window_index}	#{?#{window_name},#{window_name},shell}	#{window_active}	#{?#{@notes-layout},#{@notes-layout},#{window_layout}}	#{?#{@folder},#{@folder},-}	#{pane_index}	#{?#{pane_current_path},#{pane_current_path},-}	#{pane_tty}	#{pane_id}	#{?#{@named},1,-}	#{?#{@folder_tab},1,-}	#{?#{@colour},#{@colour},-}	#{?#{@agent-session},#{@agent-session},-}	#{?#{@notes},#{@notes},-}	#{?#{@notes-pane},1,-}' 2>/dev/null | awk -F'\t' '$NF != 1')" # not the notes panel (lib/notes): it comes back collapsed
   [ -n "$rows" ] || return 0
   umask 077
   local dir="$store/.tabs/$1"
   mkdir -p "$dir"
   rm -f "$dir"/*.vim(N) "$dir"/*.txt(N) # all made again below; closed tabs' would pile up
   local sessions="$(nvim_sessions_here)"
-  local idx win act layout folder pane where tty id named ftab colour told prog sid
-  print -r -- "$rows" | while IFS=$'\t' read -r idx win act layout folder pane where tty id named ftab colour told; do
+  local idx win act layout folder pane where tty id named ftab colour told notes _ prog sid
+  print -r -- "$rows" | while IFS=$'\t' read -r idx win act layout folder pane where tty id named ftab colour told notes _; do
     sid=-
     prog="$(program_on "$tty")" && {
       sid="$(session_of "$prog" "$tty" "${told:--}")"
@@ -209,9 +209,11 @@ save_now() {
       # Up to 2000 lines, without the blank ones at the end.
       tmux capture-pane -p -e -J -S -2000 -t "$id" | sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}' >"$dir/$idx.$pane.txt"
     }
+    # Drop empty notes so reopening doesn't show a yellow button for nothing.
+    [ "$notes" = - ] || grep -q '[^[:space:]]' "$store/.notes/$notes.md" 2>/dev/null || notes=-
     # No field may be empty: IFS=$'\t' read joins two tabs in a row, and every
     # field after an empty one would move one column left.
-    print -r -- "$idx	${win:-shell}	${act:-0}	${layout:--}	${folder:--}	${pane:-1}	${where:--}	${prog:--}	${named:--}	${ftab:--}	${colour:--}	${sid:--}"
+    print -r -- "$idx	${win:-shell}	${act:-0}	${layout:--}	${folder:--}	${pane:-1}	${where:--}	${prog:--}	${named:--}	${ftab:--}	${colour:--}	${sid:--}	${notes:--}"
   done >"$dir/tabs.tmp"
   mv "$dir/tabs.tmp" "$dir/tabs"
 }
@@ -237,7 +239,7 @@ restore() {
   shift
   local dir="$store/.tabs/$name" first="${1:-$HOME}" active="" prev="" win_id=""
   local sz=(${=$(pane_size)})
-  local idx win act layout folder pane where prog named ftab colour sid
+  local idx win act layout folder pane where prog named ftab colour sid notes
   local cmd=()
   typeset -A layouts
   # "Continue the last conversation" for one tab of an agent at most, and none when
@@ -246,7 +248,7 @@ restore() {
   for prog sid in $(awk -F'\t' '{ print $8, ($12 == "" ? "-" : $12) }' "$dir/tabs" 2>/dev/null); do
     [ "$sid" = - ] || taken[$prog]=1
   done
-  while IFS=$'\t' read -r idx win act layout folder pane where prog named ftab colour sid; do
+  while IFS=$'\t' read -r idx win act layout folder pane where prog named ftab colour sid notes; do
     [ "$where" != - ] && [ -d "$where" ] || where="$first"
     # Quit before it was saved, it's still the Neovim or lazygit tab.
     [ "$win" = lazygit ] && [ "$pane" = 1 ] && prog=lazygit
@@ -282,6 +284,7 @@ restore() {
       [ "$ftab" != 1 ] || tmux set-option -w -t "$win_id" @folder_tab 1
       [ "${colour:--}" = - ] || "$lib/colours" keep work "$win_id" "$colour"
       [ -z "$launch[$prog]" ] || tmux set-option -w -t "$win_id" @agent "$prog"
+      [ "${notes:--}" != - ] && grep -q '[^[:space:]]' "$store/.notes/$notes.md" 2>/dev/null && tmux set-option -w -t "$win_id" @notes "$notes" # its notes (lib/notes)
       [ "$act" = 1 ] && active="$win_id"
       prev="$idx"
     else
@@ -408,8 +411,9 @@ refresh() {
   local state="${XDG_STATE_HOME:-$HOME/.local/state}/nvim"
   mkdir -p "$state"
   find "$state" -name 'agvim-refresh-*.vim' -mtime +1 -delete 2>/dev/null # earlier refreshes
-  local tty id file prog pids count=0
-  tmux list-panes -a -F '#{pane_tty}	#{pane_id}' 2>/dev/null | while IFS=$'\t' read -r tty id; do
+  local tty id notes file prog pids count=0
+  tmux list-panes -a -F '#{pane_tty}	#{pane_id}	#{@notes-pane}' 2>/dev/null | while IFS=$'\t' read -r tty id notes; do
+    [ -z "$notes" ] || continue # a notes panel (lib/notes) has nothing to reload
     prog="$(program_on "$tty")" || continue
     if [ "$prog" = lazygit ]; then
       # Reloading tmux.conf re-applies window-style; nudge lazygit to repaint cleanly.

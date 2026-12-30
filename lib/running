@@ -11,16 +11,21 @@
 unset TMUX
 bar() { command tmux -L projects "$@"; }
 tab=$'\t'
+here="${0:A:h}" # a function's own $0 is its name
+source "$here/main-pane"
+main_tty="$(main_pane pane_tty)" main_cmd="$(main_pane pane_current_command)" main_path="$(main_pane pane_current_path)"
 
 rows() {
-  tmux list-windows -a -F "#{session_name}${tab}#{?#{@parent},#{@parent},-}${tab}#{window_id}${tab}#{?#{window_name},#{window_name},-}${tab}#{?#{@agent},#{@agent},-}${tab}#{?#{pane_current_command},#{pane_current_command},-}${tab}#{?#{@agent-state},#{@agent-state},-}${tab}#{?#{@attention},#{@attention},-}${tab}#{pane_current_path}${tab}#{pane_tty}" 2>/dev/null |
+  tmux list-windows -a -F "#{session_name}${tab}#{?#{@parent},#{@parent},-}${tab}#{window_id}${tab}#{?#{window_name},#{window_name},-}${tab}#{?#{@agent},#{@agent},-}${tab}#{?$main_cmd,$main_cmd,-}${tab}#{?#{@agent-state},#{@agent-state},-}${tab}#{?#{@attention},#{@attention},-}${tab}#{?$main_path,$main_path,-}${tab}$main_tty" 2>/dev/null |
     while IFS=$tab read -r s parent win name agent cmd state attn dir tty; do
       # Empty fields are "-": read would run two tabs together.
       [ "$parent" = - ] && parent=""
       [ "$agent" = - ] && agent=""
       [ "$state" = - ] && state=""
       [ "$attn" = - ] && attn=""
-      [ -n "$agent" ] || [ "$("${0:A:h}/attention" kind "$tty" </dev/null)" = agent ] || continue
+      [ "$cmd" = - ] && cmd=""
+      [ "$dir" = - ] && dir=""
+      [ -n "$agent" ] || [ "$("$here/attention" kind "$tty" </dev/null)" = agent ] || continue
       # Back at its shell: it ended.
       [[ "$cmd" == (-|)(zsh|bash|fish|sh) ]] && state=ended
       [ -n "$state" ] || state=running
@@ -51,5 +56,5 @@ bar select-window -t "=projects:=$p" 2>/dev/null
 tty="$(bar display -p -t "=projects:=$p" '#{pane_tty}' 2>/dev/null)"
 [ -n "$tty" ] && tmux switch-client -c "$tty" -t "=$s" 2>/dev/null
 tmux select-window -t "$win"
-"${0:A:h}/worktree" render "$p" >/dev/null 2>&1
+"$here/worktree" render "$p" >/dev/null 2>&1
 exit 0

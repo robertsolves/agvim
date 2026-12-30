@@ -14,7 +14,7 @@
 #     to this setup), its PATH line in ~/.zshrc, its include line for its ⌘ keys in
 #     kitty.conf, and what earlier versions added to kitty's config
 #   - Finder's right-click menu, the AgVim app and its Desktop icon
-#   - saved projects, ~/.config/agvim, and the tmux plugins and saved
+#   - saved projects and your notes, ~/.config/agvim, and the tmux plugins and saved
 #     sessions of earlier versions
 #   - Neovim's plugins, language servers, cache and state (~/.local/share/nvim,
 #     ~/.local/state/nvim, ~/.cache/nvim)

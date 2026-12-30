@@ -33,6 +33,8 @@ bar() { command tmux -L projects "$@"; }
 zmodload zsh/datetime
 zmodload -F zsh/stat b:zstat
 store="${here:h}/saved-projects"
+source "$here/main-pane"
+main_tty="$(main_pane pane_tty)" main_cmd="$(main_pane pane_current_command)" main_id="$(main_pane pane_id)"
 
 # A tab's state, and when it was set: watch_tick only takes output after that as work.
 put() { # window, state
@@ -133,7 +135,7 @@ watch_tick() {
   bar_rows=("${(@f)$(bar display -p -t '=projects:' '#{pane_tty}' \; list-clients -F '#{client_flags}' 2>/dev/null)}")
   flags="${(j: :)bar_rows[2,-1]}" # also for the loop in watch: how often to look
   # "-" for no value: read joins empty fields between tabs.
-  rows="$(tmux list-clients -F 'C	#{client_tty}	#{window_id}' \; list-windows -a -F 'W	#{window_id}	#{?#{@agent-state},#{@agent-state},-}	#{?#{@agent-at},#{@agent-at},0}	#{?#{@agent-kind},#{@agent-kind},-}	#{pane_tty}	#{window_activity}	#{?#{@hooked},#{@hooked},-}	#{pane_current_command}' 2>/dev/null)"
+  rows="$(tmux list-clients -F 'C	#{client_tty}	#{window_id}' \; list-windows -a -F 'W	#{window_id}	#{?#{@agent-state},#{@agent-state},-}	#{?#{@agent-at},#{@agent-at},0}	#{?#{@agent-kind},#{@agent-kind},-}	'"$main_tty"'	#{window_activity}	#{?#{@hooked},#{@hooked},-}	'"$main_cmd" 2>/dev/null)"
   shown=""
   if [[ "$flags" == *focused* ]]; then
     for line in ${(f)rows}; do
@@ -218,7 +220,7 @@ watch_tick() {
       last_act[$win]="$act"
       # Only count activity when visible pane text actually changes (ignore cursor blinks,
       # focus-out border redraws, or identical repaints).
-      scr="$(tmux capture-pane -p -t "$win" 2>/dev/null | cksum)"
+      scr="$(tmux capture-pane -p -t "$(tmux display -p -t "$win" "$main_id")" 2>/dev/null | cksum)"
       if [ -z "$last_screen[$win]" ]; then
         last_screen[$win]="$scr"
         active_ticks[$win]=1
@@ -301,7 +303,7 @@ mark() { # window, state
 # resizing, or refreshing tmux never leaves it blank or half-drawn.
 redraw_lazygit() { # window_id
   local tty pids
-  tty="$(tmux display -p -t "$1" '#{pane_tty}' 2>/dev/null)"
+  tty="$(tmux display -p -t "$1" "$main_tty" 2>/dev/null)"
   [ -n "$tty" ] || return 0
   pids=(${(f)"$(ps -t "${tty#/dev/}" -o pid=,comm= 2>/dev/null | awk '$2 == "lazygit" || $2 ~ /\/lazygit$/ { print $1 }')"})
   (( $#pids )) && kill -WINCH $pids 2>/dev/null
@@ -473,7 +475,7 @@ case "$1" in
     # A shell's bell (a completion that found nothing) isn't an agent.
     # (pane_current_command can't tell: an agent tab runs "zsh -c <agent>".)
     agents=(${(f)"$(grep -v '^#' "$here/agents.tsv" | cut -f2)"})
-    tty="$(tmux display -p -t "$2" '#{pane_tty}')"
+    tty="$(tmux display -p -t "$2" "$main_tty")"
     [ "$(fg_kind "$tty")" = agent ] || exit 0
     tmux set-option -w -t "$2" @hooked bell
     mark "$2" done
@@ -498,7 +500,7 @@ case "$1" in
     # agent's: one started as one (@agent), or one named in agents.tsv in front. A
     # pager or ssh mustn't get the text, and the Enter after it.
     agents=(${(f)"$(grep -v '^#' "$here/agents.tsv" | cut -f2)"})
-    for line in ${(f)"$(tmux list-sessions -F '#{session_id}	#{window_id}	#{@agent}	#{pane_tty}')"}; do
+    for line in ${(f)"$(tmux list-sessions -F '#{session_id}	#{window_id}	#{@agent}	'"$main_tty")"}; do
       parts=("${(@s:	:)line}")
       if [ -n "$parts[3]" ] || [ "$(fg_kind "$parts[4]")" = agent ]; then
         tmux set-option -t "$parts[1]" @last-agent "$parts[2]"

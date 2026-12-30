@@ -25,7 +25,7 @@ col() { perl -CS -Mutf8 -ne 'BEGIN { $w = shift } chomp; print index($_, $w) + 1
 upto() { local i; for i in {1..$1}; do eval "$2" && return; sleep .5; done; }
 av new ~/code/b -n B --no-open
 av new ~/code/a -n A --no-open
-o -f ~/outer.conf new-session -d -s o -x 200 -y 30 "agvim open -p A; sleep 300"; o set -g status off
+o -f ~/outer.conf new-session -d -s o -x 220 -y 30 "agvim open -p A; sleep 300"; o set -g status off
 upto 60 "tmux has-session -t '=A' 2>/dev/null && [ \$(tmux list-windows -t '=A' | wc -l) -ge 3 ] && b list-clients 2>/dev/null | grep -q ."; sleep 1
 b new-window -d -t '=projects:' -n B "$repo/lib/projects run B" # B's tab, not started
 for i in {1..10}; do tmux new-window -d -t '=A:' -n "t$i" 'sleep 300'; done
