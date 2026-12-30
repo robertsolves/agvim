@@ -1,0 +1,15 @@
+# Private to this machine: never committed.
+.env
+.env.*
+!.env.example
+findings.json
+serve.lock
+serve.json
+cache/
+plans/
+work/
+secrets/
+recovery/
+index.sqlite*
+# Installed plugins: plugins.lock beside this folder is committed, and `dplex plugin sync` installs from it.
+plugins/

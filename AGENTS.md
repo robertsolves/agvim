@@ -58,3 +58,14 @@ You are installing this setup on the user's Mac, or changing it. Follow the step
 - `install.sh` and `macos/finder/build.sh` register the Finder extension for the real user even with a scratch `HOME`: after testing them, run `macos/finder/build.sh` from the real clone.
 - `macos/bundle.sh` builds `dist/AgVim.app` and `.dmg` from the tracked and new files. The app holds no tools: it opens a terminal (`macos/app/launcher`, `lib/terminal`); its first launch runs `macos/app/first-run`. kitty runs as `~/.config/agvim/AgVim.app`, a renamed APFS clone of kitty.app that `lib/terminal` makes again when kitty changes, so the Dock shows AgVim. Notifications come from `AgVim.app` inside `agvim Finder.app` (`macos/finder/Notify.swift`): `osascript`'s show Script Editor's icon, and UNUserNotificationCenter refuses an ad-hoc signed app.
 - Test Neovim changes headless: `nvim --headless "+lua print('ok')" +qa` should print only `ok`.
+
+<!-- dplex:agents -->
+**Deplexium (`dplex`).** This project has a semantic map of cross-layer invariants (code, SQL, config, docs).
+- **Stay fast, never detour:** work normally with your usual search and read tools. Hooks inject `Deplexium:` notes only when a prompt or edit hits a mapped invariant.
+- **When `dplex` saves tokens and catches missed bugs:**
+  - Before editing a file or tracing a specific cross-layer rule: `dplex find <path>:<line> --format human` or `dplex find "<specific topic>" --format human` returns linked ranges with inline source slices in one call, saving full-file reads.
+  - During a broad bug hunt or audit: one optional `dplex hotspots --limit 10 --format human` call lists the most scattered and recently drifted cross-layer invariants (such as frontend, backend, SQL, and RBAC mismatches) alongside your normal scan.
+- Never read or search `.deplexium/` storage files directly. Only load the `deplexium` skill when adding, checking or mapping links (`dplex node link`, `dplex links strip`, `dplex map`). Ask the human before changing a spec.
+
+**Secrets.** Never read, open, search, print or edit `.env`, `.env.*` (except `.env.example`), `.deplexium/.env*` or anything under `.deplexium/secrets/`, and never put their contents in a command, document or log. If a task needs a key, ask the human to set it (`dplex auth set` stores keys in the OS keychain). `dplex` reads these files; you do not.
+<!-- /dplex:agents -->

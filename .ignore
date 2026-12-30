@@ -1,0 +1,5 @@
+# dplex:storage
+.deplexium/links.jsonl
+.deplexium/groups.jsonl
+.deplexium/index.sqlite*
+# /dplex:storage

@@ -1,3 +1,5 @@
 .DS_Store
 /saved-projects/
 /dist/
+.env
+.env.local

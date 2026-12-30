@@ -1,0 +1,16 @@
+{
+  "deplexium": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "dplex hook prompt || true"
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "dplex hook edited || true"
+      }
+    ]
+  }
+}

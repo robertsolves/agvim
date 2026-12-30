@@ -1,0 +1,10 @@
+# dplex:secrets
+.env
+.env.*
+.deplexium/.env*
+.deplexium/secrets/
+!.env.example
+.deplexium/links.jsonl
+.deplexium/groups.jsonl
+.deplexium/index.sqlite*
+# /dplex:secrets

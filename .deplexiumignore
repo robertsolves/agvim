@@ -1,0 +1,12 @@
+# What Deplexium leaves out, one pattern per line, as in .gitignore. A `!` line keeps a thing in.
+# `dplex map ignore` suggests lines; only what you tick is added.
+
+# Left out: ticked in the list `dplex map ignore` shows.
+/saved-projects/
+dist/
+.github/
+/.freebuff/
+*.png
+*.icns
+/.opencode/plugins/deplexium.js
+/nvim/lazy-lock.json

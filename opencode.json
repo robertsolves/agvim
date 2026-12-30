@@ -1,0 +1,21 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "permission": {
+    "read": {
+      ".env": "deny",
+      ".env.*": "deny",
+      "**/.env": "deny",
+      "**/.env.*": "deny",
+      ".deplexium/.env*": "deny",
+      ".deplexium/secrets/**": "deny"
+    },
+    "edit": {
+      ".env": "deny",
+      ".env.*": "deny",
+      "**/.env": "deny",
+      "**/.env.*": "deny",
+      ".deplexium/.env*": "deny",
+      ".deplexium/secrets/**": "deny"
+    }
+  }
+}
